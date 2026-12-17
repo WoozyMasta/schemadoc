@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -23,6 +23,7 @@ func (runner *cliRunner) runTemplate(templateName, outputPath string) error {
 		templateName,
 		firstNonEmpty(strings.TrimSpace(outputPath), "-"),
 	)
+
 	tpl, err := schemadoc.BuiltinTemplate(templateName)
 	if err != nil {
 		return fmt.Errorf("load built-in template %q: %w", templateName, err)
@@ -33,5 +34,6 @@ func (runner *cliRunner) runTemplate(templateName, outputPath string) error {
 	}
 
 	runner.logf("template: ok")
+
 	return nil
 }

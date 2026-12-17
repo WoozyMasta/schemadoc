@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package collisionroot
 
@@ -25,4 +25,15 @@ type Local struct {
 // Single includes only one external package and has no default naming collision.
 type Single struct {
 	First a.Config `json:"first"` // Keeps the existing common_Config definition name.
+}
+
+// Box qualifies its argument independently of the declaring package.
+type Box[T any] struct {
+	Value T // Concrete payload.
+}
+
+// Instances uses two argument types with the same package and type names.
+type Instances struct {
+	First  Box[a.Config] `json:"first"`  // First package.
+	Second Box[b.Config] `json:"second"` // Second package.
 }

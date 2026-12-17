@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -14,51 +14,52 @@ import (
 
 // generationContext separates constructive constraints from full acceptance semantics.
 type generationContext struct {
-	constraints effectiveSchema
-	validation  effectiveSchema
+	constraints effectiveSchema // branch selected for candidate construction
+	validation  effectiveSchema // full schema used to accept or reject a candidate
 }
 
 // searchBudget bounds speculative work across all nested generation locations.
 // Ordinary accepted fields do not spend retries; rejected candidates and repairs do.
 type searchBudget struct {
-	plans        int
-	propertySets int
-	childValues  int
-	repairs      int
+	plans        int // alternative branches still available
+	propertySets int // remaining attempts to change the set of object keys
+	childValues  int // retry allowance for each local value search
+	repairs      int // remaining attempts to repair a rejected shape
 }
 
 // valueSearch bounds retries within a property-set search.
 type valueSearch struct {
-	remaining int
-	stopped   bool
+	remaining int  // retries left for the current shape
+	stopped   bool // halts sibling searches once retries run out
 }
 
 // dependencyActivation identifies a dependency in an append-only plan term list.
 type dependencyActivation struct {
-	keyword string
-	trigger string
-	term    int
+	keyword string // dependency keyword in the originating term
+	trigger string // property that activates the dependency
+	term    int    // index in the plan's append-only term list
 }
 
 // generationSearchError reports only locally proven contradictions as unsatisfiable.
 func generationSearchError(schema effectiveSchema, path schemaPath) error {
-	code := MaterializationCodeUnsupported
-	category := MaterializationCategoryUnsupportedMaterialization
+	code := ExampleUnsupported
 	cause := ErrUnsupportedMaterialization
+
 	if isFalseEffectiveSchema(schema) || isDefinitelyUnsatisfiable(schema) {
-		code = MaterializationCodeUnsatisfiable
-		category = MaterializationCategoryUnsatisfiableSchema
+		code = ExampleUnsatisfiable
 		cause = ErrMaterializationUnsatisfiable
 	}
 
 	errorPath := unsatisfiableConstraintPath(schema, path)
-	if code == MaterializationCodeUnsupported {
+
+	if code == ExampleUnsupported {
 		switch {
 		case len(schema.compositionGroups) > 0:
 			keyword := "anyOf"
 			if schema.compositionGroups[0].kind == schemaCompositionOneOf {
 				keyword = "oneOf"
 			}
+
 			errorPath = materializationKeywordPath(path, keyword)
 
 		case hasSchemaKeyword(schema, "pattern"):
@@ -66,7 +67,7 @@ func generationSearchError(schema effectiveSchema, path schemaPath) error {
 		}
 	}
 
-	return newMaterializationError(code, category, errorPath, cause)
+	return newExampleError(code, errorPath, cause)
 }
 
 // searchEffective retains reference guards while searching full-schema candidates.
@@ -81,6 +82,7 @@ func (m *exampleMaterializer) searchEffective(
 
 	m.depth++
 	defer func() { m.depth-- }()
+
 	if len(path.segments) == 0 {
 		m.rootDepth++
 		defer func() { m.rootDepth-- }()
@@ -91,25 +93,35 @@ func (m *exampleMaterializer) searchEffective(
 		if err == nil && m.rootDepth == 1 && len(path.segments) == 0 && m.validateRoot(value) != nil {
 			return false, generationSearchError(whole, path)
 		}
+
 		return err == nil && accept(value), err
 	}
 
-	for i, ref := range whole.referenceKeys {
-		if slices.Contains(whole.referenceKeys[:i], ref) {
-			continue
-		}
-
+	for _, ref := range whole.referenceKeys {
 		if m.activeRefs[ref] > 0 {
-			return false, newMaterializationError(
-				MaterializationCodeReferenceRecursion,
-				MaterializationCategoryReferenceCycle,
+			return false, newExampleError(
+				ExampleRefCycle,
 				materializationKeywordPath(path, "$ref"),
 				ErrSchemaReferenceCycle,
 			)
 		}
+	}
 
-		m.activeRefs[ref]++
-		defer func() { m.activeRefs[ref]-- }()
+	// All keys were inactive on entry. Repeated references in a conjunctive
+	// schema share one guard, which must be released while visiting siblings.
+	setActive := func(active bool) {
+		for _, ref := range whole.referenceKeys {
+			if active {
+				m.activeRefs[ref] = 1
+			} else {
+				delete(m.activeRefs, ref)
+			}
+		}
+	}
+
+	if len(whole.referenceKeys) > 0 {
+		setActive(true)
+		defer setActive(false)
 	}
 
 	acceptWhole := func(value any) bool {
@@ -117,37 +129,36 @@ func (m *exampleMaterializer) searchEffective(
 			return false
 		}
 
-		for i, ref := range whole.referenceKeys {
-			if !slices.Contains(whole.referenceKeys[:i], ref) {
-				m.activeRefs[ref]--
-			}
-		}
+		setActive(false)
 
 		m.depth--
 		accepted := accept(value)
 		m.depth++
 
-		for i, ref := range whole.referenceKeys {
-			if !slices.Contains(whole.referenceKeys[:i], ref) {
-				m.activeRefs[ref]++
-			}
-		}
+		setActive(true)
 
 		return accepted
 	}
 
 	var lastErr error
+
 	found, err := m.generationPlans(whole, path, func(plan effectiveSchema) (bool, error) {
-		found, err := m.searchPlan(generationContext{constraints: plan, validation: whole}, path, acceptWhole)
+		found, err := m.searchPlan(&generationContext{
+			constraints: plan,
+			validation:  whole,
+		}, path, acceptWhole)
 		if err != nil {
 			lastErr = err
 		}
+
 		// A failed constructive plan does not disprove other alternatives.
 		return found, nil
 	})
+
 	if found || err != nil {
 		return found, err
 	}
+
 	if !m.hasGenerationChoices(whole) && lastErr != nil {
 		return false, lastErr
 	}
@@ -162,8 +173,11 @@ func (m *exampleMaterializer) generationPlans(
 	path schemaPath,
 	yield func(effectiveSchema) (bool, error),
 ) (bool, error) {
-	var lastErr error
-	var walk func(effectiveSchema, int) (bool, error)
+	var (
+		lastErr error
+		walk    func(effectiveSchema, int) (bool, error)
+	)
+
 	walk = func(current effectiveSchema, depth int) (bool, error) {
 		if depth >= maxSearchDepth || (m.valueSearch != nil && m.valueSearch.stopped) {
 			return false, nil
@@ -173,10 +187,12 @@ func (m *exampleMaterializer) generationPlans(
 			group := current.compositionGroups[0]
 			base := current
 			base.compositionGroups = slices.Clone(current.compositionGroups[1:])
+
 			for i, branch := range group.branches {
 				if m.valueSearch != nil && m.valueSearch.stopped {
 					break
 				}
+
 				if i > 0 && m.budget.plans <= 0 {
 					break
 				}
@@ -184,10 +200,12 @@ func (m *exampleMaterializer) generationPlans(
 				if i > 0 {
 					m.budget.plans--
 				}
+
 				nextDepth := depth
 				if len(group.branches) > 1 {
 					nextDepth++
 				}
+
 				found, err := walk(combineEffectiveSchemas(base, branch), nextDepth)
 				if found || err != nil {
 					return found, err
@@ -207,10 +225,12 @@ func (m *exampleMaterializer) generationPlans(
 				base := current
 				base.terms = slices.Clone(current.terms)
 				base.terms[i] = schemaValue{Object: withoutSchemaKeywords(term.Object, "if", "then", "else")}
+
 				for i, keyword := range []string{"then", "else"} {
 					if m.valueSearch != nil && m.valueSearch.stopped {
 						break
 					}
+
 					if i > 0 && m.budget.plans <= 0 {
 						break
 					}
@@ -218,10 +238,12 @@ func (m *exampleMaterializer) generationPlans(
 					if i > 0 {
 						m.budget.plans--
 					}
+
 					raw := condition
 					if keyword == "else" {
 						raw = map[string]any{"not": condition}
 					}
+
 					branch := map[string]any{"allOf": []any{raw}}
 					if selected, ok := term.Object[keyword]; ok {
 						branch["allOf"] = append(branch["allOf"].([]any), selected)
@@ -246,6 +268,7 @@ func (m *exampleMaterializer) generationPlans(
 		if err != nil {
 			lastErr = err
 		}
+
 		return found, nil
 	}
 
@@ -253,6 +276,7 @@ func (m *exampleMaterializer) generationPlans(
 	if found || err != nil {
 		return found, err
 	}
+
 	if m.hasGenerationChoices(schema) {
 		return false, generationSearchError(schema, path)
 	}
@@ -264,11 +288,16 @@ func (m *exampleMaterializer) generationPlans(
 func (m *exampleMaterializer) hasGenerationChoices(schema effectiveSchema) bool {
 	return len(schema.compositionGroups) > 0 ||
 		(hasSchemaKeyword(schema, "if") &&
-			m.semantic.dialect != schemaDialectDraft4Compatible && m.semantic.dialect != schemaDialectDraft6)
+			m.semantic.dialect != schemaDialectDraft4Compatible &&
+			m.semantic.dialect != schemaDialectDraft6)
 }
 
 // searchPlan shares explicit candidate ordering and ordinary type builders.
-func (m *exampleMaterializer) searchPlan(ctx generationContext, path schemaPath, accept func(any) bool) (bool, error) {
+func (m *exampleMaterializer) searchPlan(
+	ctx *generationContext,
+	path schemaPath,
+	accept func(any) bool,
+) (bool, error) {
 	schema := ctx.constraints
 	try := func(value any) bool {
 		if m.valueSearch != nil && m.valueSearch.stopped {
@@ -295,6 +324,7 @@ func (m *exampleMaterializer) searchPlan(ctx generationContext, path schemaPath,
 
 	if len(schema.deferredRefs) > 0 {
 		value, err := m.materializeDeferredReference(schema, path)
+
 		return err == nil && try(value), err
 	}
 
@@ -334,6 +364,7 @@ func (m *exampleMaterializer) searchPlan(ctx generationContext, path schemaPath,
 			if try(value) {
 				return true, nil
 			}
+
 			if typeName == "boolean" && try(true) {
 				return true, nil
 			}
@@ -356,6 +387,7 @@ func (m *exampleMaterializer) searchArray(
 		if m.mode == ExampleModeAll {
 			budget := m.budget
 			expanded := m.expandArrayBranches(schema, seed, path)
+
 			if len(expanded) > len(seed) && accept(expanded) {
 				return true, nil
 			}
@@ -376,10 +408,12 @@ func (m *exampleMaterializer) searchArray(
 	if err != nil {
 		return false, materializationReferenceError(err, path)
 	}
+
 	unevaluated, err := schema.unevaluatedItems(m.semantic)
 	if err != nil {
 		return false, materializationReferenceError(err, path)
 	}
+
 	minimum, maximum := arrayBounds(schema)
 	if minimum > maximum {
 		return false, seedErr
@@ -389,12 +423,14 @@ func (m *exampleMaterializer) searchArray(
 	if seedErr == nil {
 		preferred = len(seed)
 	}
+
 	if maximum == int(^uint(0)>>1) {
 		// Avoid exploring an unbounded sequence of otherwise unconstrained lengths.
 		maximum = max(minimum, preferred+1)
 	}
 
 	outer := m.valueSearch
+
 	for attempt := 0; attempt <= maxSearchCandidates; attempt++ {
 		length := preferred
 		if attempt > 0 {
@@ -407,6 +443,7 @@ func (m *exampleMaterializer) searchArray(
 		if length > maximum || length < minimum {
 			break
 		}
+
 		if outer != nil && outer.stopped {
 			break
 		}
@@ -414,6 +451,7 @@ func (m *exampleMaterializer) searchArray(
 		local := &valueSearch{remaining: m.budget.childValues}
 		m.valueSearch = local
 		result := make([]any, length)
+
 		var fill func(int) (bool, error)
 
 		fill = func(index int) (bool, error) {
@@ -421,6 +459,7 @@ func (m *exampleMaterializer) searchArray(
 				m.valueSearch = outer
 				accepted := accept(result)
 				m.valueSearch = local
+
 				if outer != nil && outer.stopped {
 					local.stopped = true
 				}
@@ -441,8 +480,12 @@ func (m *exampleMaterializer) searchArray(
 			}
 
 			first := true
-			var seen []any
-			var nextErr error
+
+			var (
+				seen    []any
+				nextErr error
+			)
+
 			visit := func(value any) bool {
 				if !hasUniqueArrayItem(schema, result[:index], value) {
 					return false
@@ -455,11 +498,14 @@ func (m *exampleMaterializer) searchArray(
 				}
 
 				seen = append(seen, cloneJSONValue(value))
+
 				if !first {
 					if local.remaining == 0 {
 						local.stopped = true
+
 						return false
 					}
+
 					local.remaining--
 				}
 
@@ -467,9 +513,11 @@ func (m *exampleMaterializer) searchArray(
 				result[index] = cloneJSONValue(value)
 				found, childErr := fill(index + 1)
 				result[index] = nil
+
 				if childErr != nil {
 					nextErr = childErr
 				}
+
 				return found
 			}
 
@@ -487,9 +535,11 @@ func (m *exampleMaterializer) searchArray(
 
 		found, searchErr := fill(0)
 		m.valueSearch = outer
+
 		if found {
 			return true, nil
 		}
+
 		if isMaterializationReferenceError(searchErr) {
 			return false, searchErr
 		}
@@ -522,7 +572,9 @@ func (m *exampleMaterializer) expandArrayBranches(schema effectiveSchema, seed [
 	result := slices.Clone(seed)
 	outer := m.valueSearch
 	m.valueSearch = &valueSearch{remaining: m.budget.childValues}
+
 	defer func() { m.valueSearch = outer }()
+
 	_, _ = m.generationPlans(item, path.appendArrayItem(), func(plan effectiveSchema) (bool, error) {
 		if len(result) >= maximum {
 			return true, nil
@@ -546,6 +598,7 @@ func (m *exampleMaterializer) expandArrayBranches(schema effectiveSchema, seed [
 			}
 
 			result = candidate
+
 			return true
 		})
 
@@ -557,11 +610,12 @@ func (m *exampleMaterializer) expandArrayBranches(schema effectiveSchema, seed [
 
 // searchObject visits subsets by distance from the requested property preference.
 func (m *exampleMaterializer) searchObject(
-	ctx generationContext,
+	ctx *generationContext,
 	path schemaPath,
 	accept func(any) bool,
 ) (bool, error) {
 	schema := ctx.constraints
+
 	properties, err := schema.properties(m.semantic)
 	if err != nil {
 		return false, materializationReferenceError(err, path)
@@ -569,6 +623,7 @@ func (m *exampleMaterializer) searchObject(
 
 	required := schema.required()
 	values := make(map[string]schemaValue, len(properties))
+
 	for name, property := range properties {
 		if !isFalseEffectiveSchema(property) {
 			values[name] = property.asSchemaValue()
@@ -576,6 +631,7 @@ func (m *exampleMaterializer) searchObject(
 	}
 
 	var optional []string
+
 	for _, name := range propertyOrder(required, values) {
 		if !slices.Contains(required, name) {
 			optional = append(optional, name)
@@ -587,17 +643,21 @@ func (m *exampleMaterializer) searchObject(
 
 // searchObjectKeys shares subset ordering with properties introduced by dependencies.
 func (m *exampleMaterializer) searchObjectKeys(
-	ctx generationContext,
+	ctx *generationContext,
 	required, optional []string,
 	path schemaPath,
 	active map[dependencyActivation]bool,
 	accept func(any) bool,
 ) (bool, error) {
-	var lastErr error
-	var requiredErr *MaterializationError
+	var (
+		lastErr     error
+		requiredErr *ExampleError
+	)
+
 	offered := false
 	acceptShape := func(value any) bool {
 		offered = true
+
 		return accept(value)
 	}
 
@@ -616,11 +676,13 @@ func (m *exampleMaterializer) searchObjectKeys(
 			}
 
 			keys := slices.Clone(required)
+
 			for i, name := range optional {
 				selected := slices.Contains(changed, i)
 				if m.mode == ExampleModeAll {
 					selected = !selected
 				}
+
 				if selected {
 					keys = append(keys, name)
 				}
@@ -629,12 +691,15 @@ func (m *exampleMaterializer) searchObjectKeys(
 			found, err := m.searchObjectShape(ctx, keys, path, active, acceptShape)
 			if err != nil {
 				lastErr = err
-				var detail *MaterializationError
+
+				var detail *ExampleError
+
 				if requiredErr == nil && errors.As(err, &detail) {
 					for _, name := range required {
 						prefix := pathPointer(path.appendProperty(name))
 						if detail.Path == prefix || strings.HasPrefix(detail.Path, prefix+"/") {
 							requiredErr = detail
+
 							break
 						}
 					}
@@ -647,6 +712,7 @@ func (m *exampleMaterializer) searchObjectKeys(
 		if found || err != nil {
 			return found, err
 		}
+
 		if m.budget.propertySets <= 0 {
 			break
 		}
@@ -657,15 +723,15 @@ func (m *exampleMaterializer) searchObjectKeys(
 	}
 
 	if !offered && requiredErr != nil {
-		if requiredErr.Code == MaterializationCodeUnsupported || isMaterializationReferenceError(requiredErr) {
+		if requiredErr.Code == ExampleUnsupported || isMaterializationReferenceError(requiredErr) {
 			return false, requiredErr
 		}
 
-		return false, newMaterializationError(
-			MaterializationCodeUnsupported,
-			MaterializationCategoryUnsupportedMaterialization,
+		return false, newExampleError(
+			ExampleUnsupported,
 			requiredErr.Path,
-			fmt.Errorf("%w: %v", ErrUnsupportedMaterialization, requiredErr),
+			// A child contradiction explains the failure but does not classify the parent.
+			fmt.Errorf("%w: %s", ErrUnsupportedMaterialization, requiredErr.Error()),
 		)
 	}
 
@@ -675,10 +741,12 @@ func (m *exampleMaterializer) searchObjectKeys(
 // visitSubsets enumerates fixed-size edits lazily, without a Cartesian-product allocation.
 func (m *exampleMaterializer) visitSubsets(size, count int, yield func([]int) (bool, error)) (bool, error) {
 	var walk func(int, []int) (bool, error)
+
 	walk = func(start int, selected []int) (bool, error) {
 		if (count > 0 && m.budget.propertySets <= 0) || (m.valueSearch != nil && m.valueSearch.stopped) {
 			return false, nil
 		}
+
 		if len(selected) == count {
 			return yield(selected)
 		}
@@ -698,13 +766,14 @@ func (m *exampleMaterializer) visitSubsets(size, count int, yield func([]int) (b
 
 // searchObjectShape activates complete dependencies to a fixed point before values.
 func (m *exampleMaterializer) searchObjectShape(
-	ctx generationContext,
+	ctx *generationContext,
 	keys []string,
 	path schemaPath,
 	active map[dependencyActivation]bool,
 	accept func(any) bool,
 ) (bool, error) {
 	schema := ctx.constraints
+
 	if len(active) >= maxStructuralDepth {
 		return false, generationSearchError(effectiveSchema{}, path)
 	}
@@ -720,7 +789,11 @@ func (m *exampleMaterializer) searchObjectShape(
 			dependencies, _ := term.Object[keyword].(map[string]any)
 
 			for _, trigger := range sortedKeys(dependencies) {
-				id := dependencyActivation{term: i, keyword: keyword, trigger: trigger}
+				id := dependencyActivation{
+					term:    i,
+					keyword: keyword,
+					trigger: trigger,
+				}
 				if active[id] || !slices.Contains(keys, trigger) {
 					continue
 				}
@@ -732,6 +805,7 @@ func (m *exampleMaterializer) searchObjectShape(
 
 				nextActive[id] = true
 				raw := dependencies[trigger]
+
 				if _, array := raw.([]any); array {
 					raw = map[string]any{"required": raw}
 				}
@@ -746,30 +820,40 @@ func (m *exampleMaterializer) searchObjectShape(
 					return false, materializationReferenceError(err, path)
 				}
 
-				return m.generationPlans(combineEffectiveSchemas(schema, nested), path, func(plan effectiveSchema) (bool, error) {
-					before, err := schema.properties(m.semantic)
-					if err != nil {
-						return false, materializationReferenceError(err, path)
-					}
-
-					after, err := plan.properties(m.semantic)
-					if err != nil {
-						return false, materializationReferenceError(err, path)
-					}
-
-					values := make(map[string]schemaValue)
-					for name, property := range after {
-						if _, exists := before[name]; !exists && !slices.Contains(keys, name) &&
-							!slices.Contains(plan.required(), name) && !isFalseEffectiveSchema(property) {
-							values[name] = property.asSchemaValue()
+				return m.generationPlans(
+					combineEffectiveSchemas(schema, nested),
+					path,
+					func(plan effectiveSchema) (bool, error) {
+						before, err := schema.properties(m.semantic)
+						if err != nil {
+							return false, materializationReferenceError(err, path)
 						}
-					}
 
-					return m.searchObjectKeys(
-						generationContext{constraints: plan, validation: ctx.validation},
-						keys, propertyOrder(nil, values), path, nextActive, accept,
-					)
-				})
+						after, err := plan.properties(m.semantic)
+						if err != nil {
+							return false, materializationReferenceError(err, path)
+						}
+
+						values := make(map[string]schemaValue)
+
+						for name, property := range after {
+							if _, exists := before[name]; !exists &&
+								!slices.Contains(keys, name) &&
+								!slices.Contains(plan.required(), name) &&
+								!isFalseEffectiveSchema(property) {
+								values[name] = property.asSchemaValue()
+							}
+						}
+
+						return m.searchObjectKeys(
+							&generationContext{
+								constraints: plan,
+								validation:  ctx.validation,
+							},
+							keys, propertyOrder(nil, values), path, nextActive, accept,
+						)
+					},
+				)
 			}
 		}
 	}
@@ -802,6 +886,7 @@ func (m *exampleMaterializer) searchObjectShape(
 		!isFalseEffectiveSchema(dynamic) &&
 		(len(keys) < minimum || (m.mode == ExampleModeAll && len(keys) == 0)) {
 		attempted := false
+
 		for _, name := range dynamicPropertyNames(propertyNames, m.semantic, path) {
 			if !slices.Contains(keys, name) &&
 				validatePropertyName(m.semantic, propertyNames, name, path) == nil {
@@ -812,14 +897,17 @@ func (m *exampleMaterializer) searchObjectShape(
 				if attempted {
 					m.budget.repairs--
 				}
+
 				attempted = true
 				found, err := m.searchObjectShape(ctx, append(slices.Clone(keys), name), path, active, accept)
+
 				if found || isMaterializationReferenceError(err) {
 					return found, err
 				}
 			}
 		}
 	}
+
 	if len(keys) < minimum {
 		return false, generationSearchError(schema, path)
 	}
@@ -845,17 +933,21 @@ func (m *exampleMaterializer) searchObjectValues(
 	// Each property set needs its own retries; a failed child must not stop its siblings' search.
 	local := &valueSearch{remaining: m.budget.childValues}
 	m.valueSearch = local
+
 	defer func() { m.valueSearch = outer }()
 
 	var fill func(int) (bool, error)
+
 	fill = func(index int) (bool, error) {
 		if index == len(keys) {
 			m.valueSearch = outer
 			accepted := accept(result)
 			m.valueSearch = local
+
 			if outer != nil && outer.stopped {
 				local.stopped = true
 			}
+
 			return accepted, nil
 		}
 
@@ -878,8 +970,12 @@ func (m *exampleMaterializer) searchObjectValues(
 		}
 
 		first := true
-		var seen []any
-		var nextErr error
+
+		var (
+			seen    []any
+			nextErr error
+		)
+
 		found, err = m.searchEffective(property, path.appendProperty(name), func(value any) bool {
 			for _, previous := range seen {
 				if equalJSONValue(previous, value) {
@@ -888,9 +984,11 @@ func (m *exampleMaterializer) searchObjectValues(
 			}
 
 			seen = append(seen, cloneJSONValue(value))
+
 			if !first {
 				if local.remaining == 0 {
 					local.stopped = true
+
 					return false
 				}
 
@@ -899,14 +997,17 @@ func (m *exampleMaterializer) searchObjectValues(
 
 			first = false
 			result[name] = cloneJSONValue(value)
+
 			accepted, childErr := fill(index + 1)
 			if childErr != nil {
 				nextErr = childErr
 			}
 
 			delete(result, name)
+
 			return accepted
 		})
+
 		if !found && nextErr != nil {
 			return false, nextErr
 		}
@@ -926,8 +1027,9 @@ func (view *schemaSemanticView) dependencyKeywords() []string {
 	return []string{"dependencies"}
 }
 
-// annotationSensitiveSchema marks uncertain branch counts without sharing annotations
-// across subschema scopes. The root validator resolves their actual applicability.
+// annotationSensitiveSchema marks uncertain branch counts
+// without sharing annotations across subschema scopes.
+// The root validator resolves their actual applicability.
 func annotationSensitiveSchema(schema effectiveSchema) bool {
 	for _, term := range schema.terms {
 		if annotationSensitiveValue(term.Object) {
@@ -952,6 +1054,7 @@ func annotationSensitiveValue(value any) bool {
 			if key == "unevaluatedProperties" || key == "unevaluatedItems" {
 				return true
 			}
+
 			if key != "$defs" && key != "definitions" && annotationSensitiveValue(nested) {
 				return true
 			}

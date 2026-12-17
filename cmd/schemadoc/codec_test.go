@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -9,6 +9,7 @@ import (
 	"testing"
 )
 
+// TestFormatYAMLOutputPreservesJSONNumbers checks that YAML conversion preserves numeric precision.
 func TestFormatYAMLOutputPreservesJSONNumbers(t *testing.T) {
 	t.Parallel()
 
@@ -33,6 +34,7 @@ func TestFormatYAMLOutputPreservesJSONNumbers(t *testing.T) {
 			t.Fatalf("YAML output %q does not contain %q", output, value)
 		}
 	}
+
 	if strings.Contains(output, `"9007199254740993"`) {
 		t.Fatalf("large integer was encoded as a YAML string: %q", output)
 	}

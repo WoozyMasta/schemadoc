@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package merge
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
 
+// TestSetNodeAtPointer_CreatesNestedObjects creates missing parents along a pointer.
 func TestSetNodeAtPointer_CreatesNestedObjects(t *testing.T) {
 	t.Parallel()
 
@@ -30,6 +32,7 @@ func TestSetNodeAtPointer_CreatesNestedObjects(t *testing.T) {
 	}
 }
 
+// TestSetNodeAtPointer_RootReplace checks replacement at the empty JSON pointer.
 func TestSetNodeAtPointer_RootReplace(t *testing.T) {
 	t.Parallel()
 
@@ -52,6 +55,7 @@ func TestSetNodeAtPointer_RootReplace(t *testing.T) {
 	}
 }
 
+// TestNodeAtPointer_ArrayIndexOutOfRange rejects indexes outside the current array.
 func TestNodeAtPointer_ArrayIndexOutOfRange(t *testing.T) {
 	t.Parallel()
 
@@ -64,6 +68,7 @@ func TestNodeAtPointer_ArrayIndexOutOfRange(t *testing.T) {
 	}
 }
 
+// TestPruneUnreachableDefs_Transitive retains indirectly referenced definitions.
 func TestPruneUnreachableDefs_Transitive(t *testing.T) {
 	t.Parallel()
 
@@ -112,6 +117,7 @@ func TestPruneUnreachableDefs_Transitive(t *testing.T) {
 	}
 }
 
+// TestNormalizeAction_DefaultActionModes checks implicit object and array policies.
 func TestNormalizeAction_DefaultActionModes(t *testing.T) {
 	t.Parallel()
 
@@ -134,6 +140,7 @@ func TestNormalizeAction_DefaultActionModes(t *testing.T) {
 	}
 }
 
+// TestApply_InMemorySource applies an action without a source file.
 func TestApply_InMemorySource(t *testing.T) {
 	t.Parallel()
 
@@ -178,6 +185,7 @@ func TestApply_InMemorySource(t *testing.T) {
 	}
 }
 
+// TestDecodeMergeEncodePreservesJSONNumbers checks numeric precision across a complete merge.
 func TestDecodeMergeEncodePreservesJSONNumbers(t *testing.T) {
 	t.Parallel()
 
@@ -214,6 +222,7 @@ func TestDecodeMergeEncodePreservesJSONNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode(JSON): %v", err)
 	}
+
 	for _, value := range []string{
 		"9007199254740993",
 		"9007199254740994",
@@ -231,6 +240,7 @@ func TestDecodeMergeEncodePreservesJSONNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode(YAML): %v", err)
 	}
+
 	for _, value := range []string{
 		"9007199254740993",
 		"9007199254740994",
@@ -243,20 +253,73 @@ func TestDecodeMergeEncodePreservesJSONNumbers(t *testing.T) {
 			t.Fatalf("encoded YAML %q does not contain %q", encodedYAML, value)
 		}
 	}
+
 	if strings.Contains(string(encodedYAML), `"9007199254740993"`) {
 		t.Fatalf("large integer was encoded as a YAML string: %q", encodedYAML)
 	}
 
-	decodedValue, err := decodeJSON(encodedJSON)
+	decodedValue, err := Decode(encodedJSON, FormatJSON)
 	if err != nil {
 		t.Fatalf("decode encoded JSON: %v", err)
 	}
+
 	decoded, ok := decodedValue.(map[string]any)
 	if !ok {
 		t.Fatalf("decoded JSON type = %T, want map[string]any", decodedValue)
 	}
+
 	minimum, ok := decoded["minimum"].(json.Number)
 	if !ok || minimum.String() != "9007199254740993" {
 		t.Fatalf("decoded minimum = %T %q", decoded["minimum"], minimum)
+	}
+}
+
+// TestSourceLoader checks that the same resolver loads the base and all inputs.
+func TestSourceLoader(t *testing.T) {
+	t.Parallel()
+
+	missing := errors.New("unknown source")
+	load := func(path string) (any, error) {
+		switch path {
+		case "base":
+			return Decode([]byte(`{"$defs":{}}`), FormatJSON)
+
+		case "shared":
+			return Decode([]byte(`{"$defs":{"Name":{"type":"string"}}}`), FormatJSON)
+
+		default:
+			return nil, missing
+		}
+	}
+
+	root, err := load("base")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	imports, err := PlanImports(root, []DefsImport{
+		{SourcePath: "shared", Rename: DefsImportRename{Mode: RenamePrefix, Value: "App"}},
+	}, load)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	options := ApplyOptions{Loader: load}
+
+	result, err := File("base", imports, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if value, err := nodeAtPointer(result, "/$defs/AppName/type"); err != nil || value != "string" {
+		t.Fatalf("imported type = %v, error = %v", value, err)
+	}
+
+	if _, err := Apply(root, []Action{{SourcePath: "unknown"}}, options); !errors.Is(err, missing) {
+		t.Fatalf("unexpected action error: %v", err)
+	}
+
+	if _, err := PlanImports(root, []DefsImport{{SourcePath: "unknown"}}, load); !errors.Is(err, missing) {
+		t.Fatalf("unexpected import error: %v", err)
 	}
 }

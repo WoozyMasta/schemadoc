@@ -72,16 +72,17 @@
   },
   "mod2schema": {
     "comments": "raw",
+    "examples": "examples.yaml",
     "json": {
       "indent": 2,
       "indent_type": "space",
       "minify": false
     },
-    "jsonschema_version": "v0.14.0",
     "key_namer": "none",
     "module": "../project",
     "package": "github.com/acme/project/pkg/config",
     "root_id": "https://example.com/schema.json",
+    "tags": "compact",
     "type": "Config",
     "type_namer": "package"
   },
@@ -89,6 +90,7 @@
     "comments": "raw",
     "mode": "all",
     "output": "<string>",
+    "source_raw_path": "https://example.com/schema.json",
     "yaml": {
       "comments": {
         "defaults": true,
@@ -148,6 +150,7 @@
   "schema2yaml": {
     "mode": "all",
     "output": "<string>",
+    "source_raw_path": "https://example.com/schema.json",
     "yaml": {
       "comments": {
         "defaults": true,

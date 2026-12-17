@@ -1,34 +1,44 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
 import (
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/woozymasta/schemadoc/internal/pointer"
+)
+
+const (
+	// schemaReferenceExternal marks a reference outside the current document.
+	schemaReferenceExternal schemaReferenceErrorKind = "external"
+	// schemaReferenceUnresolved marks a missing reference target.
+	schemaReferenceUnresolved schemaReferenceErrorKind = "unresolved"
+	// schemaReferenceInvalid marks a malformed reference.
+	schemaReferenceInvalid schemaReferenceErrorKind = "invalid-pointer"
+	// schemaReferenceUnsupported marks a reference form the resolver cannot evaluate.
+	schemaReferenceUnsupported schemaReferenceErrorKind = "unsupported"
+	// schemaReferenceCycle marks a repeated target on the active traversal path.
+	schemaReferenceCycle schemaReferenceErrorKind = "cycle"
 )
 
 // schemaReferenceErrorKind identifies a local-reference resolution failure.
 type schemaReferenceErrorKind string
 
-const (
-	schemaReferenceExternal    schemaReferenceErrorKind = "external"
-	schemaReferenceUnresolved  schemaReferenceErrorKind = "unresolved"
-	schemaReferenceInvalid     schemaReferenceErrorKind = "invalid-pointer"
-	schemaReferenceUnsupported schemaReferenceErrorKind = "unsupported"
-	schemaReferenceCycle       schemaReferenceErrorKind = "cycle"
-)
-
 // schemaReferenceError carries machine-readable reference failure details.
 type schemaReferenceError struct {
-	Cause     error
-	Kind      schemaReferenceErrorKind
-	Reference string
-	Path      schemaPath
+	Cause     error                    // underlying lookup or decoding failure
+	Kind      schemaReferenceErrorKind // classification used for sentinel matching
+	Reference string                   // original reference text
+	Path      schemaPath               // logical location of the referring schema
+}
+
+// localSchemaResolver resolves local JSON Pointer references in one document.
+type localSchemaResolver struct {
+	root any // decoded document used as the JSON Pointer base
 }
 
 // Error implements error.
@@ -42,12 +52,16 @@ func (err *schemaReferenceError) Error() string {
 	switch err.Kind {
 	case schemaReferenceExternal:
 		message = "external schema reference is unsupported"
+
 	case schemaReferenceUnresolved:
 		message = "schema reference target was not found"
+
 	case schemaReferenceInvalid:
 		message = "schema reference contains an invalid JSON pointer"
+
 	case schemaReferenceUnsupported:
 		message = "schema reference form is unsupported"
+
 	case schemaReferenceCycle:
 		message = "schema reference cycle detected"
 	}
@@ -55,6 +69,7 @@ func (err *schemaReferenceError) Error() string {
 	if err.Reference != "" {
 		message += " " + strconv.Quote(err.Reference)
 	}
+
 	if err.Cause != nil {
 		message += ": " + err.Cause.Error()
 	}
@@ -67,22 +82,22 @@ func (err *schemaReferenceError) Is(target error) bool {
 	switch target {
 	case ErrExternalSchemaReference:
 		return err.Kind == schemaReferenceExternal
+
 	case ErrUnresolvedSchemaReference:
 		return err.Kind == schemaReferenceUnresolved
+
 	case ErrInvalidSchemaPointer:
 		return err.Kind == schemaReferenceInvalid
+
 	case ErrUnsupportedSchemaReference:
 		return err.Kind == schemaReferenceUnsupported
+
 	case ErrSchemaReferenceCycle:
 		return err.Kind == schemaReferenceCycle
+
 	default:
 		return false
 	}
-}
-
-// localSchemaResolver resolves local JSON Pointer references in one document.
-type localSchemaResolver struct {
-	root any
 }
 
 // newLocalSchemaResolver creates a resolver without network access.
@@ -95,6 +110,7 @@ func newLocalSchemaResolver(root any) localSchemaResolver {
 // lookup resolves one local JSON Pointer without following a target $ref.
 func (resolver localSchemaResolver) lookup(ref string) (schemaValue, error) {
 	ref = strings.TrimSpace(ref)
+
 	path, err := parseLocalJSONPointer(ref)
 	if err != nil {
 		return schemaValue{}, err
@@ -112,6 +128,7 @@ func (resolver localSchemaResolver) lookup(ref string) (schemaValue, error) {
 					Path:      path,
 				}
 			}
+
 			current = value
 
 		case []any:
@@ -124,6 +141,7 @@ func (resolver localSchemaResolver) lookup(ref string) (schemaValue, error) {
 					Cause:     indexErr,
 				}
 			}
+
 			current = typed[index]
 
 		default:
@@ -168,8 +186,8 @@ func parseLocalJSONPointer(ref string) (schemaPath, error) {
 		}
 	}
 
-	fragment, err := url.PathUnescape(strings.TrimPrefix(ref, "#"))
-	if err != nil || !utf8.ValidString(fragment) {
+	tokens, err := pointer.Fragment(ref)
+	if err != nil {
 		return schemaPath{}, &schemaReferenceError{
 			Kind:      schemaReferenceInvalid,
 			Reference: ref,
@@ -178,48 +196,11 @@ func parseLocalJSONPointer(ref string) (schemaPath, error) {
 	}
 
 	path := schemaPath{}
-	for rawToken := range strings.SplitSeq(strings.TrimPrefix(fragment, "/"), "/") {
-		token, err := decodeJSONPointerToken(rawToken)
-		if err != nil {
-			return schemaPath{}, &schemaReferenceError{
-				Kind:      schemaReferenceInvalid,
-				Reference: ref,
-				Cause:     err,
-			}
-		}
-
+	for _, token := range tokens {
 		path = path.appendProperty(token)
 	}
 
 	return path, nil
-}
-
-// decodeJSONPointerToken validates and decodes one RFC 6901 token.
-func decodeJSONPointerToken(token string) (string, error) {
-	if !strings.Contains(token, "~") {
-		return token, nil
-	}
-
-	var builder strings.Builder
-	for index := 0; index < len(token); index++ {
-		if token[index] != '~' {
-			builder.WriteByte(token[index])
-			continue
-		}
-
-		if index+1 >= len(token) || (token[index+1] != '0' && token[index+1] != '1') {
-			return "", fmt.Errorf("invalid escape at byte %d", index)
-		}
-
-		if token[index+1] == '0' {
-			builder.WriteByte('~')
-		} else {
-			builder.WriteByte('/')
-		}
-		index++
-	}
-
-	return builder.String(), nil
 }
 
 // jsonPointerArrayIndex parses the strict array-index form used by JSON Pointer.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package modschema
 
@@ -20,7 +20,7 @@ const jobCleanupTimeout = 5 * time.Second
 
 // jobAccounting follows the JOBOBJECT_BASIC_ACCOUNTING_INFORMATION ABI.
 // Field order must match the Windows structure, including the unused counters.
-type jobAccounting struct {
+type jobAccounting struct { // betteralign:ignore
 	TotalUserTime             int64  // Total user time in 100 ns units.
 	TotalKernelTime           int64  // Total kernel time in 100 ns units.
 	ThisPeriodTotalUserTime   int64  // User time since the accounting reset.
@@ -40,11 +40,16 @@ func runProcessTree(command *exec.Cmd) (err error) {
 	}
 
 	defer func() { err = errors.Join(err, windows.CloseHandle(job)) }()
+
 	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+	if _, err := windows.SetInformationJobObject(
+		job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)),
+		uint32(unsafe.Sizeof(limits)),
+	); err != nil {
 		return fmt.Errorf("configure subprocess job: %w", err)
 	}
 
@@ -53,8 +58,9 @@ func runProcessTree(command *exec.Cmd) (err error) {
 	}
 	command.Cancel = func() error {
 		jobErr := windows.TerminateJobObject(job, 1)
-		// Cancellation can race job assignment; also stop the suspended root directly.
+		// Cancellation can race job assignment. Also stop the suspended root directly.
 		_ = command.Process.Kill()
+
 		return jobErr
 	}
 
@@ -65,20 +71,25 @@ func runProcessTree(command *exec.Cmd) (err error) {
 	//nolint:gosec // Go exposes the Windows DWORD process ID as an int.
 	if err := assignAndResumeProcess(job, uint32(command.Process.Pid)); err != nil {
 		_ = command.Process.Kill()
+
 		return errors.Join(err, command.Wait())
 	}
 
 	err = command.Wait()
 	stopErr := windows.TerminateJobObject(job, 1)
+
 	return errors.Join(err, stopErr, waitForJobExit(job))
 }
 
 // assignAndResumeProcess prevents child creation before job ownership is established.
 func assignAndResumeProcess(job windows.Handle, pid uint32) (err error) {
-	process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
+	process, err := windows.OpenProcess(
+		windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid,
+	)
 	if err != nil {
 		return fmt.Errorf("open suspended process: %w", err)
 	}
+
 	defer func() { err = errors.Join(err, windows.CloseHandle(process)) }()
 
 	if err := windows.AssignProcessToJobObject(job, process); err != nil {
@@ -91,6 +102,7 @@ func assignAndResumeProcess(job windows.Handle, pid uint32) (err error) {
 	}
 
 	defer func() { err = errors.Join(err, windows.CloseHandle(snapshot)) }()
+
 	entry := windows.ThreadEntry32{Size: uint32(unsafe.Sizeof(windows.ThreadEntry32{}))}
 	threadErr := windows.Thread32First(snapshot, &entry)
 
@@ -99,14 +111,16 @@ func assignAndResumeProcess(job windows.Handle, pid uint32) (err error) {
 			continue
 		}
 
-		thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID)
+		thread, err := windows.OpenThread(
+			windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID,
+		)
 		if err != nil {
 			return fmt.Errorf("open suspended thread: %w", err)
 		}
 
 		count, resumeErr := windows.ResumeThread(thread)
-		resumeErr = errors.Join(resumeErr, windows.CloseHandle(thread))
 
+		resumeErr = errors.Join(resumeErr, windows.CloseHandle(thread))
 		if resumeErr != nil {
 			return fmt.Errorf("resume subprocess thread: %w", resumeErr)
 		}
@@ -127,13 +141,20 @@ func assignAndResumeProcess(job windows.Handle, pid uint32) (err error) {
 func waitForJobExit(job windows.Handle) error {
 	deadline := time.NewTimer(jobCleanupTimeout)
 	defer deadline.Stop()
+
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
 		var info jobAccounting
-		if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation,
-			uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
+
+		if err := windows.QueryInformationJobObject(
+			job,
+			windows.JobObjectBasicAccountingInformation,
+			uintptr(unsafe.Pointer(&info)),
+			uint32(unsafe.Sizeof(info)),
+			nil,
+		); err != nil {
 			return fmt.Errorf("query subprocess job: %w", err)
 		}
 

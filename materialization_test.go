@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -11,6 +11,7 @@ import (
 	"testing"
 )
 
+// TestMaterializationCandidateOrderAndValidation checks candidate priority and rejection of invalid samples.
 func TestMaterializationCandidateOrderAndValidation(t *testing.T) {
 	t.Parallel()
 
@@ -75,10 +76,11 @@ func TestMaterializationCandidateOrderAndValidation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := GenerateExampleJSON(minimalSchemaBytes(t, test.schema), ExampleModeAll)
+			got, err := GenerateExample(minimalSchemaBytes(t, test.schema), ExampleOptions{})
 			if err != nil {
-				t.Fatalf("GenerateExampleJSON: %v", err)
+				t.Fatalf("GenerateExample: %v", err)
 			}
+
 			if strings.TrimSpace(string(got)) != test.want {
 				t.Fatalf("example = %s, want %s", got, test.want)
 			}
@@ -86,13 +88,15 @@ func TestMaterializationCandidateOrderAndValidation(t *testing.T) {
 	}
 }
 
+// TestEqualJSONValueUsesExactNumericEquality compares JSON numbers without rounding through float64.
 func TestEqualJSONValueUsesExactNumericEquality(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name        string
-		left, right any
-		want        bool
+		name  string
+		left  any
+		right any
+		want  bool
 	}{
 		{
 			name:  "different lexical decimal forms",
@@ -125,6 +129,7 @@ func TestEqualJSONValueUsesExactNumericEquality(t *testing.T) {
 	}
 }
 
+// TestMaterializationScalarConstraints checks synthesized values against scalar bounds.
 func TestMaterializationScalarConstraints(t *testing.T) {
 	t.Parallel()
 
@@ -251,10 +256,11 @@ func TestMaterializationScalarConstraints(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := GenerateExampleJSON(minimalSchemaBytes(t, test.schema), ExampleModeAll)
+			got, err := GenerateExample(minimalSchemaBytes(t, test.schema), ExampleOptions{})
 			if err != nil {
-				t.Fatalf("GenerateExampleJSON: %v", err)
+				t.Fatalf("GenerateExample: %v", err)
 			}
+
 			if strings.TrimSpace(string(got)) != test.want {
 				t.Fatalf("example = %s, want %s", got, test.want)
 			}
@@ -262,6 +268,7 @@ func TestMaterializationScalarConstraints(t *testing.T) {
 	}
 }
 
+// TestMaterializationLargeStringConstraintDoesNotAllocate rejects excessive string lengths before allocation.
 func TestMaterializationLargeStringConstraintDoesNotAllocate(t *testing.T) {
 	t.Parallel()
 
@@ -271,12 +278,13 @@ func TestMaterializationLargeStringConstraintDoesNotAllocate(t *testing.T) {
 		"maxLength": maxGeneratedStringLength + 2,
 	})
 
-	_, err := GenerateExampleJSON(schema, ExampleModeAll)
+	_, err := GenerateExample(schema, ExampleOptions{})
 	if !errors.Is(err, ErrUnsupportedMaterialization) {
 		t.Fatalf("error = %v, want ErrUnsupportedMaterialization", err)
 	}
 }
 
+// TestMaterializationImpossibleMultipleOf checks incompatible numeric intervals and divisibility.
 func TestMaterializationImpossibleMultipleOf(t *testing.T) {
 	t.Parallel()
 
@@ -287,12 +295,13 @@ func TestMaterializationImpossibleMultipleOf(t *testing.T) {
 		"multipleOf": 0.3,
 	})
 
-	_, err := GenerateExampleJSON(schema, ExampleModeAll)
+	_, err := GenerateExample(schema, ExampleOptions{})
 	if !errors.Is(err, ErrMaterializationUnsatisfiable) {
 		t.Fatalf("error = %v, want ErrMaterializationUnsatisfiable", err)
 	}
 }
 
+// TestMaterializationWholeValueCandidates checks complete object and array samples.
 func TestMaterializationWholeValueCandidates(t *testing.T) {
 	t.Parallel()
 
@@ -306,65 +315,61 @@ func TestMaterializationWholeValueCandidates(t *testing.T) {
 		},
 	})
 
-	got, err := GenerateExampleJSON(schema, ExampleModeRequired)
+	got, err := GenerateExample(schema, ExampleOptions{Mode: ExampleModeRequired})
 	if err != nil {
-		t.Fatalf("GenerateExampleJSON: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	if strings.TrimSpace(string(got)) != "{\n  \"name\": \"from default\"\n}" {
 		t.Fatalf("example = %s", got)
 	}
 }
 
+// TestMaterializationStructuredErrors checks error codes, paths and sentinel matches.
 func TestMaterializationStructuredErrors(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		schema   []byte
-		category MaterializationErrorCategory
-		code     MaterializationErrorCode
-		path     string
-		is       error
+		name   string
+		schema []byte
+		code   ExampleErrorCode
+		path   string
+		is     error
 	}{
 		{
-			name:     "false schema",
-			schema:   []byte(`false`),
-			category: MaterializationCategoryUnsatisfiableSchema,
-			code:     MaterializationCodeUnsatisfiable,
-			path:     "#",
-			is:       ErrMaterializationUnsatisfiable,
+			name:   "false schema",
+			schema: []byte(`false`),
+			code:   ExampleUnsatisfiable,
+			path:   "#",
+			is:     ErrMaterializationUnsatisfiable,
 		},
 		{
-			name:     "external reference",
-			schema:   minimalSchemaBytes(t, map[string]any{"$ref": "https://example.invalid/schema.json"}),
-			category: MaterializationCategoryUnsupportedExternalReference,
-			code:     MaterializationCodeExternalReference,
-			path:     "#/$ref",
-			is:       ErrExternalSchemaReference,
+			name:   "external reference",
+			schema: minimalSchemaBytes(t, map[string]any{"$ref": "https://example.invalid/schema.json"}),
+			code:   ExampleExternalRef,
+			path:   "#/$ref",
+			is:     ErrExternalSchemaReference,
 		},
 		{
-			name:     "missing local reference",
-			schema:   minimalSchemaBytes(t, map[string]any{"$ref": "#/$defs/Missing"}),
-			category: MaterializationCategoryUnresolvedReference,
-			code:     MaterializationCodeUnresolvedReference,
-			path:     "#/$ref",
-			is:       ErrUnresolvedSchemaReference,
+			name:   "missing local reference",
+			schema: minimalSchemaBytes(t, map[string]any{"$ref": "#/$defs/Missing"}),
+			code:   ExampleUnresolvedRef,
+			path:   "#/$ref",
+			is:     ErrUnresolvedSchemaReference,
 		},
 		{
-			name:     "invalid local reference",
-			schema:   minimalSchemaBytes(t, map[string]any{"$ref": "#/$defs/value~2"}),
-			category: MaterializationCategoryInvalidReference,
-			code:     MaterializationCodeInvalidReference,
-			path:     "#/$ref",
-			is:       ErrInvalidSchemaPointer,
+			name:   "invalid local reference",
+			schema: minimalSchemaBytes(t, map[string]any{"$ref": "#/$defs/value~2"}),
+			code:   ExampleInvalidRef,
+			path:   "#/$ref",
+			is:     ErrInvalidSchemaPointer,
 		},
 		{
-			name:     "unsupported plain-name reference",
-			schema:   minimalSchemaBytes(t, map[string]any{"$ref": "#value"}),
-			category: MaterializationCategoryUnsupportedReference,
-			code:     MaterializationCodeUnsupportedReference,
-			path:     "#/$ref",
-			is:       ErrUnsupportedSchemaReference,
+			name:   "unsupported plain-name reference",
+			schema: minimalSchemaBytes(t, map[string]any{"$ref": "#value"}),
+			code:   ExampleUnsupportedRef,
+			path:   "#/$ref",
+			is:     ErrUnsupportedSchemaReference,
 		},
 		{
 			name: "recursive reference",
@@ -380,10 +385,9 @@ func TestMaterializationStructuredErrors(t *testing.T) {
 					},
 				},
 			}),
-			category: MaterializationCategoryReferenceCycle,
-			code:     MaterializationCodeReferenceRecursion,
-			path:     "#/next/$ref",
-			is:       ErrSchemaReferenceCycle,
+			code: ExampleRefCycle,
+			path: "#/next/$ref",
+			is:   ErrSchemaReferenceCycle,
 		},
 		{
 			name: "contradictory allOf",
@@ -393,10 +397,9 @@ func TestMaterializationStructuredErrors(t *testing.T) {
 					map[string]any{"type": "number"},
 				},
 			}),
-			category: MaterializationCategoryUnsatisfiableSchema,
-			code:     MaterializationCodeUnsatisfiable,
-			path:     "#/type",
-			is:       ErrMaterializationUnsatisfiable,
+			code: ExampleUnsatisfiable,
+			path: "#/type",
+			is:   ErrMaterializationUnsatisfiable,
 		},
 		{
 			name: "unsupported pattern synthesis",
@@ -404,10 +407,9 @@ func TestMaterializationStructuredErrors(t *testing.T) {
 				"type":    "string",
 				"pattern": "^(?:[A-Z]{3}-){2}[0-9]{4}$",
 			}),
-			category: MaterializationCategoryUnsupportedMaterialization,
-			code:     MaterializationCodeUnsupported,
-			path:     "#/pattern",
-			is:       ErrUnsupportedMaterialization,
+			code: ExampleUnsupported,
+			path: "#/pattern",
+			is:   ErrUnsupportedMaterialization,
 		},
 	}
 
@@ -415,17 +417,21 @@ func TestMaterializationStructuredErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := GenerateExampleJSON(test.schema, ExampleModeAll)
+			_, err := GenerateExample(test.schema, ExampleOptions{})
 			if err == nil {
-				t.Fatal("GenerateExampleJSON unexpectedly succeeded")
+				t.Fatal("GenerateExample unexpectedly succeeded")
 			}
-			var materialization *MaterializationError
-			if !errors.As(err, &materialization) {
-				t.Fatalf("error = %T %v, want MaterializationError", err, err)
+
+			var detail *ExampleError
+
+			if !errors.As(err, &detail) {
+				t.Fatalf("error = %T %v, want ExampleError", err, err)
 			}
-			if materialization.Category != test.category || materialization.Code != test.code || materialization.Path != test.path {
-				t.Fatalf("error = %+v, want category=%q code=%q path=%q", materialization, test.category, test.code, test.path)
+
+			if detail.Code != test.code || detail.Path != test.path {
+				t.Fatalf("error = %+v, want code=%q path=%q", detail, test.code, test.path)
 			}
+
 			if !errors.Is(err, test.is) {
 				t.Fatalf("errors.Is(%v, %v) = false", err, test.is)
 			}
@@ -433,7 +439,8 @@ func TestMaterializationStructuredErrors(t *testing.T) {
 	}
 }
 
-func TestMaterializationErrorPathIsLogical(t *testing.T) {
+// TestExampleErrorPathIsLogical maps failures to instance paths instead of schema internals.
+func TestExampleErrorPathIsLogical(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -478,16 +485,21 @@ func TestMaterializationErrorPathIsLogical(t *testing.T) {
 		{
 			name: "required array item with optional siblings",
 			schema: map[string]any{
-				"type": "object", "required": []any{"entries"},
+				"type":     "object",
+				"required": []any{"entries"},
 				"properties": map[string]any{
 					"optional": map[string]any{"type": "boolean"},
 					"entries": map[string]any{
-						"type": "array", "minItems": 1, "items": map[string]any{
-							"type": "object", "required": []any{"value"},
+						"type":     "array",
+						"minItems": 1,
+						"items": map[string]any{
+							"type":     "object",
+							"required": []any{"value"},
 							"properties": map[string]any{
 								"extra": map[string]any{"type": "boolean"},
 								"value": map[string]any{
-									"type": "string", "pattern": "^(?:[A-Z]{3}-){2}[0-9]{4}$",
+									"type":    "string",
+									"pattern": "^(?:[A-Z]{3}-){2}[0-9]{4}$",
 								},
 							},
 						},
@@ -502,74 +514,104 @@ func TestMaterializationErrorPathIsLogical(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := GenerateExampleJSON(minimalSchemaBytes(t, test.schema), ExampleModeAll)
+			_, err := GenerateExample(minimalSchemaBytes(t, test.schema), ExampleOptions{})
 			if err == nil {
-				t.Fatal("GenerateExampleJSON unexpectedly succeeded")
+				t.Fatal("GenerateExample unexpectedly succeeded")
 			}
-			var materialization *MaterializationError
-			if !errors.As(err, &materialization) {
-				t.Fatalf("error = %T %v, want MaterializationError", err, err)
+
+			var detail *ExampleError
+
+			if !errors.As(err, &detail) {
+				t.Fatalf("error = %T %v, want ExampleError", err, err)
 			}
-			if materialization.Path != test.want {
-				t.Fatalf("path = %q, want logical path %q", materialization.Path, test.want)
+
+			if detail.Path != test.want {
+				t.Fatalf("path = %q, want logical path %q", detail.Path, test.want)
 			}
-			if materialization.Code != MaterializationCodeUnsupported || !errors.Is(err, ErrUnsupportedMaterialization) {
+
+			if detail.Code != ExampleUnsupported ||
+				!errors.Is(err, ErrUnsupportedMaterialization) {
 				t.Fatalf("error = %v, want unsupported materialization", err)
 			}
 		})
 	}
 }
 
-func TestMaterializationErrorDoesNotBlameOptionalProperty(t *testing.T) {
+// TestExampleErrorDoesNotBlameOptionalProperty keeps root failures independent of optional keys.
+func TestExampleErrorDoesNotBlameOptionalProperty(t *testing.T) {
 	schema := minimalSchemaBytes(t, map[string]any{
-		"type": "object", "not": map[string]any{},
+		"type": "object",
+		"not":  map[string]any{},
 		"properties": map[string]any{
-			"optional": map[string]any{"type": "string", "pattern": "^(?:[A-Z]{3}-){2}[0-9]{4}$"},
+			"optional": map[string]any{
+				"type":    "string",
+				"pattern": "^(?:[A-Z]{3}-){2}[0-9]{4}$",
+			},
 		},
 	})
-	_, err := GenerateExampleJSON(schema, ExampleModeAll)
-	var materialization *MaterializationError
-	if !errors.As(err, &materialization) || materialization.Path != "#" {
+	_, err := GenerateExample(schema, ExampleOptions{})
+
+	var detail *ExampleError
+
+	if !errors.As(err, &detail) || detail.Path != "#" {
 		t.Fatalf("error = %v, want failure at root", err)
 	}
 }
 
+// TestNestedContradictionKeepsParentErrorClassification separates child contradictions from parent error identity.
 func TestNestedContradictionKeepsParentErrorClassification(t *testing.T) {
 	schema := minimalSchemaBytes(t, map[string]any{
-		"type": "object", "required": []any{"child"},
+		"type":     "object",
+		"required": []any{"child"},
 		"properties": map[string]any{
-			"child": false, "optional": map[string]any{"type": "boolean"},
+			"child":    false,
+			"optional": map[string]any{"type": "boolean"},
 		},
 	})
-	_, err := GenerateExampleJSON(schema, ExampleModeAll)
-	var materialization *MaterializationError
-	if !errors.As(err, &materialization) || materialization.Code != MaterializationCodeUnsupported ||
-		materialization.Path != "#/child" || !errors.Is(err, ErrUnsupportedMaterialization) {
+	_, err := GenerateExample(schema, ExampleOptions{})
+
+	var detail *ExampleError
+
+	if !errors.As(err, &detail) ||
+		detail.Code != ExampleUnsupported ||
+		detail.Path != "#/child" ||
+		!errors.Is(err, ErrUnsupportedMaterialization) {
 		t.Fatalf("error = %v, want unsupported materialization at #/child", err)
 	}
+
 	if errors.Is(err, ErrMaterializationUnsatisfiable) {
 		t.Fatalf("error = %v, nested contradiction must not change parent classification", err)
 	}
 }
 
+// TestMaterializationEvaluatesCompositionBranches checks selection among composed schemas.
 func TestMaterializationEvaluatesCompositionBranches(t *testing.T) {
 	t.Parallel()
 
 	schema := minimalSchemaBytes(t, map[string]any{
 		"anyOf": []any{
-			map[string]any{"type": "number", "const": "invalid"},
-			map[string]any{"type": "string", "default": "selected"},
+			map[string]any{
+				"type":  "number",
+				"const": "invalid",
+			},
+			map[string]any{
+				"type":    "string",
+				"default": "selected",
+			},
 		},
 	})
-	got, err := GenerateExampleJSON(schema, ExampleModeAll)
+
+	got, err := GenerateExample(schema, ExampleOptions{})
 	if err != nil {
-		t.Fatalf("GenerateExampleJSON: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	if strings.TrimSpace(string(got)) != `"selected"` {
 		t.Fatalf("example = %s, want selected branch", got)
 	}
 }
 
+// TestMaterializationCompositionSearch checks retries when local choices fail global validation.
 func TestMaterializationCompositionSearch(t *testing.T) {
 	t.Parallel()
 
@@ -624,10 +666,11 @@ func TestMaterializationCompositionSearch(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := GenerateExampleJSON(minimalSchemaBytes(t, test.schema), ExampleModeAll)
+			got, err := GenerateExample(minimalSchemaBytes(t, test.schema), ExampleOptions{})
 			if err != nil {
-				t.Fatalf("GenerateExampleJSON: %v", err)
+				t.Fatalf("GenerateExample: %v", err)
 			}
+
 			if strings.TrimSpace(string(got)) != test.want {
 				t.Fatalf("example = %s, want %s", got, test.want)
 			}
@@ -635,6 +678,7 @@ func TestMaterializationCompositionSearch(t *testing.T) {
 	}
 }
 
+// TestMaterializationRecursiveTerminalBranch checks termination through a nonrecursive alternative.
 func TestMaterializationRecursiveTerminalBranch(t *testing.T) {
 	t.Parallel()
 
@@ -650,15 +694,17 @@ func TestMaterializationRecursiveTerminalBranch(t *testing.T) {
 		},
 	})
 
-	got, err := GenerateExampleJSON(schema, ExampleModeAll)
+	got, err := GenerateExample(schema, ExampleOptions{})
 	if err != nil {
-		t.Fatalf("GenerateExampleJSON: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	if strings.TrimSpace(string(got)) != "null" {
 		t.Fatalf("example = %s, want null terminal branch", got)
 	}
 }
 
+// TestMaterializationObjectsAndDynamicMaps checks declared and dynamically named properties.
 func TestMaterializationObjectsAndDynamicMaps(t *testing.T) {
 	t.Parallel()
 
@@ -679,7 +725,11 @@ func TestMaterializationObjectsAndDynamicMaps(t *testing.T) {
 					},
 				},
 			},
-			want: "{\n  \"example\": {\n    \"enabled\": false\n  }\n}",
+			want: `{
+  "example": {
+    "enabled": false
+  }
+}`,
 		},
 		{
 			name: "property name example",
@@ -762,14 +812,14 @@ func TestMaterializationObjectsAndDynamicMaps(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := GenerateExampleJSON(minimalSchemaBytes(t, test.schema), ExampleModeAll)
+			got, err := GenerateExample(minimalSchemaBytes(t, test.schema), ExampleOptions{})
 			if err != nil {
-				t.Fatalf("GenerateExampleJSON: %v", err)
+				t.Fatalf("GenerateExample: %v", err)
 			}
+
 			if strings.TrimSpace(string(got)) != test.want {
 				t.Fatalf("example = %s, want %s", got, test.want)
 			}
@@ -777,6 +827,7 @@ func TestMaterializationObjectsAndDynamicMaps(t *testing.T) {
 	}
 }
 
+// TestMaterializationRejectsForbiddenRequiredProperty rejects required keys excluded by object constraints.
 func TestMaterializationRejectsForbiddenRequiredProperty(t *testing.T) {
 	t.Parallel()
 
@@ -788,12 +839,13 @@ func TestMaterializationRejectsForbiddenRequiredProperty(t *testing.T) {
 		},
 	})
 
-	_, err := GenerateExampleJSON(schema, ExampleModeAll)
+	_, err := GenerateExample(schema, ExampleOptions{})
 	if !errors.Is(err, ErrMaterializationUnsatisfiable) {
-		t.Fatalf("GenerateExampleJSON error = %v, want unsatisfiable", err)
+		t.Fatalf("GenerateExample error = %v, want unsatisfiable", err)
 	}
 }
 
+// TestMaterializationRejectsUnmaterializableNestedMap checks error propagation from nested map values.
 func TestMaterializationRejectsUnmaterializableNestedMap(t *testing.T) {
 	t.Parallel()
 
@@ -809,12 +861,13 @@ func TestMaterializationRejectsUnmaterializableNestedMap(t *testing.T) {
 		},
 	})
 
-	_, err := GenerateExampleJSON(schema, ExampleModeAll)
+	_, err := GenerateExample(schema, ExampleOptions{})
 	if !errors.Is(err, ErrUnsupportedMaterialization) {
-		t.Fatalf("GenerateExampleJSON error = %v, want unsupported materialization", err)
+		t.Fatalf("GenerateExample error = %v, want unsupported materialization", err)
 	}
 }
 
+// TestMaterializationRejectsContradictoryObjectBounds checks incompatible property counts.
 func TestMaterializationRejectsContradictoryObjectBounds(t *testing.T) {
 	t.Parallel()
 
@@ -824,12 +877,13 @@ func TestMaterializationRejectsContradictoryObjectBounds(t *testing.T) {
 		"maxProperties": 1,
 	})
 
-	_, err := GenerateExampleJSON(schema, ExampleModeAll)
+	_, err := GenerateExample(schema, ExampleOptions{})
 	if !errors.Is(err, ErrMaterializationUnsatisfiable) {
-		t.Fatalf("GenerateExampleJSON error = %v, want unsatisfiable", err)
+		t.Fatalf("GenerateExample error = %v, want unsatisfiable", err)
 	}
 }
 
+// TestMaterializationArraysAndTupleSemantics checks homogeneous and positional item constraints.
 func TestMaterializationArraysAndTupleSemantics(t *testing.T) {
 	t.Parallel()
 
@@ -849,7 +903,10 @@ func TestMaterializationArraysAndTupleSemantics(t *testing.T) {
 				"items":    map[string]any{"type": "boolean"},
 				"minItems": 2,
 			},
-			want: "[\n  \"<string>\",\n  0\n]",
+			want: `[
+  "<string>",
+  0
+]`,
 		},
 		{
 			name: "legacy heterogeneous tuple",
@@ -864,7 +921,10 @@ func TestMaterializationArraysAndTupleSemantics(t *testing.T) {
 				"minItems":        2,
 				"maxItems":        2,
 			},
-			want: "[\n  \"<string>\",\n  0\n]",
+			want: `[
+  "<string>",
+  0
+]`,
 		},
 		{
 			name: "modern tuple may be shorter than prefix",
@@ -916,7 +976,11 @@ func TestMaterializationArraysAndTupleSemantics(t *testing.T) {
 				"minItems": 3,
 				"maxItems": 3,
 			},
-			want: "[\n  \"<string>\",\n  0,\n  false\n]",
+			want: `[
+  "<string>",
+  0,
+  false
+]`,
 		},
 		{
 			name: "contains replaces compatible tuple position",
@@ -929,7 +993,10 @@ func TestMaterializationArraysAndTupleSemantics(t *testing.T) {
 				"contains": map[string]any{"const": "match"},
 				"maxItems": 2,
 			},
-			want: "[\n  \"match\",\n  0\n]",
+			want: `[
+  "match",
+  0
+]`,
 		},
 		{
 			name: "unique items meet minimum",
@@ -939,7 +1006,11 @@ func TestMaterializationArraysAndTupleSemantics(t *testing.T) {
 				"minItems":    3,
 				"uniqueItems": true,
 			},
-			want: "[\n  0,\n  1,\n  2\n]",
+			want: `[
+  0,
+  1,
+  2
+]`,
 		},
 		{
 			name: "contains is satisfied",
@@ -977,10 +1048,11 @@ func TestMaterializationArraysAndTupleSemantics(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := GenerateExampleJSON(minimalSchemaBytes(t, test.schema), ExampleModeAll)
+			got, err := GenerateExample(minimalSchemaBytes(t, test.schema), ExampleOptions{})
 			if err != nil {
-				t.Fatalf("GenerateExampleJSON: %v", err)
+				t.Fatalf("GenerateExample: %v", err)
 			}
+
 			if strings.TrimSpace(string(got)) != test.want {
 				t.Fatalf("example = %s, want %s", got, test.want)
 			}
@@ -988,6 +1060,7 @@ func TestMaterializationArraysAndTupleSemantics(t *testing.T) {
 	}
 }
 
+// TestMaterializationRejectsTupleMinimumWithoutTrailingItems rejects minimum lengths beyond the allowed tuple.
 func TestMaterializationRejectsTupleMinimumWithoutTrailingItems(t *testing.T) {
 	t.Parallel()
 
@@ -1024,14 +1097,15 @@ func TestMaterializationRejectsTupleMinimumWithoutTrailingItems(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := GenerateExampleJSON(minimalSchemaBytes(t, test.schema), ExampleModeAll)
+			_, err := GenerateExample(minimalSchemaBytes(t, test.schema), ExampleOptions{})
 			if !errors.Is(err, ErrMaterializationUnsatisfiable) {
-				t.Fatalf("GenerateExampleJSON error = %v, want unsatisfiable", err)
+				t.Fatalf("GenerateExample error = %v, want unsatisfiable", err)
 			}
 		})
 	}
 }
 
+// TestMaterializationAdditionalObjectAssertions checks object constraints beyond declared properties.
 func TestMaterializationAdditionalObjectAssertions(t *testing.T) {
 	t.Parallel()
 
@@ -1068,7 +1142,10 @@ func TestMaterializationAdditionalObjectAssertions(t *testing.T) {
 				"required":          []any{"a"},
 				"dependentRequired": map[string]any{"a": []any{"b"}},
 			},
-			want: "{\n  \"a\": \"trigger\",\n  \"b\": \"<string>\"\n}",
+			want: `{
+  "a": "trigger",
+  "b": "<string>"
+}`,
 		},
 		{
 			name: "dependent schema adds direct requirement",
@@ -1083,7 +1160,10 @@ func TestMaterializationAdditionalObjectAssertions(t *testing.T) {
 					"a": map[string]any{"required": []any{"b"}},
 				},
 			},
-			want: "{\n  \"a\": \"trigger\",\n  \"b\": \"<string>\"\n}",
+			want: `{
+  "a": "trigger",
+  "b": "<string>"
+}`,
 		},
 		{
 			name: "unevaluated properties provide dynamic value",
@@ -1101,10 +1181,11 @@ func TestMaterializationAdditionalObjectAssertions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := GenerateExampleJSON(minimalSchemaBytes(t, test.schema), ExampleModeAll)
+			got, err := GenerateExample(minimalSchemaBytes(t, test.schema), ExampleOptions{})
 			if err != nil {
-				t.Fatalf("GenerateExampleJSON: %v", err)
+				t.Fatalf("GenerateExample: %v", err)
 			}
+
 			if strings.TrimSpace(string(got)) != test.want {
 				t.Fatalf("example = %s, want %s", got, test.want)
 			}
@@ -1112,6 +1193,7 @@ func TestMaterializationAdditionalObjectAssertions(t *testing.T) {
 	}
 }
 
+// TestMaterializationRejectsImpossibleNotSchema checks exclusion of every possible candidate.
 func TestMaterializationRejectsImpossibleNotSchema(t *testing.T) {
 	t.Parallel()
 
@@ -1120,12 +1202,13 @@ func TestMaterializationRejectsImpossibleNotSchema(t *testing.T) {
 		"not":  map[string]any{},
 	})
 
-	_, err := GenerateExampleJSON(schema, ExampleModeAll)
+	_, err := GenerateExample(schema, ExampleOptions{})
 	if !errors.Is(err, ErrUnsupportedMaterialization) {
-		t.Fatalf("GenerateExampleJSON error = %v, want unsupported materialization", err)
+		t.Fatalf("GenerateExample error = %v, want unsupported materialization", err)
 	}
 }
 
+// TestMaterializationRejectsUnevaluatedItemsViolation checks restrictions on unconsumed array positions.
 func TestMaterializationRejectsUnevaluatedItemsViolation(t *testing.T) {
 	t.Parallel()
 
@@ -1138,8 +1221,8 @@ func TestMaterializationRejectsUnevaluatedItemsViolation(t *testing.T) {
 		"minItems":         2,
 	})
 
-	_, err := GenerateExampleJSON(schema, ExampleModeAll)
+	_, err := GenerateExample(schema, ExampleOptions{})
 	if !errors.Is(err, ErrMaterializationUnsatisfiable) {
-		t.Fatalf("GenerateExampleJSON error = %v, want unsatisfiable", err)
+		t.Fatalf("GenerateExample error = %v, want unsatisfiable", err)
 	}
 }

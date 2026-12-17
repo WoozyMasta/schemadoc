@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -16,167 +16,69 @@ import (
 	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/woozymasta/schemadoc/internal/pointer"
 )
 
+// maxGeneratedStringLength bounds synthesized string allocation.
 const maxGeneratedStringLength = 4096
 
 const (
+	// maxSearchCandidates limits speculative candidate retries.
 	maxSearchCandidates = 64
-	maxSearchDepth      = 32
-	maxStructuralDepth  = 512
+	// maxSearchDepth bounds nested speculative choices.
+	maxSearchDepth = 32
+	// maxStructuralDepth limits traversal through deterministic schema structure.
+	maxStructuralDepth = 512
 )
 
+// materializationSchemaURL identifies the schema compiled for candidate validation.
 const materializationSchemaURL = "urn:schemadoc:materialization-schema"
-
-// MaterializationErrorCode identifies a stable example-generation failure.
-type MaterializationErrorCode string
-
-const (
-	// MaterializationCodeUnsatisfiable means constraints are proven contradictory.
-	MaterializationCodeUnsatisfiable MaterializationErrorCode = "unsatisfiable"
-	// MaterializationCodeUnresolvedReference means a local reference target is missing.
-	MaterializationCodeUnresolvedReference MaterializationErrorCode = "unresolved_reference"
-	// MaterializationCodeExternalReference means a network or external resource is required.
-	MaterializationCodeExternalReference MaterializationErrorCode = "unsupported_external_reference"
-	// MaterializationCodeUnsupportedReference means a valid local reference form is unsupported.
-	MaterializationCodeUnsupportedReference MaterializationErrorCode = "unsupported_reference"
-	// MaterializationCodeInvalidReference means a local reference fragment is malformed.
-	MaterializationCodeInvalidReference MaterializationErrorCode = "invalid_reference"
-	// MaterializationCodeReferenceRecursion means recursion has no finite generated value.
-	MaterializationCodeReferenceRecursion MaterializationErrorCode = "reference_recursion"
-	// MaterializationCodeUnsupportedRequired means required semantics cannot be materialized.
-	MaterializationCodeUnsupportedRequired MaterializationErrorCode = "unsupported_required_semantics"
-	// MaterializationCodeGeneratedValueInvalid means synthesis produced an invalid value.
-	MaterializationCodeGeneratedValueInvalid MaterializationErrorCode = "generated_value_invalid"
-	// MaterializationCodeUnsupported means no safe synthesis strategy is implemented.
-	MaterializationCodeUnsupported MaterializationErrorCode = "unsupported_materialization"
-)
-
-// MaterializationErrorCategory groups a stable example-generation failure.
-type MaterializationErrorCategory string
-
-const (
-	// MaterializationCategoryUnsatisfiableSchema identifies an empty valid-instance set.
-	MaterializationCategoryUnsatisfiableSchema MaterializationErrorCategory = "unsatisfiable_schema"
-	// MaterializationCategoryUnresolvedReference identifies a missing local target.
-	MaterializationCategoryUnresolvedReference MaterializationErrorCategory = "unresolved_reference"
-	// MaterializationCategoryUnsupportedExternalReference identifies a non-local target.
-	MaterializationCategoryUnsupportedExternalReference MaterializationErrorCategory = "unsupported_external_reference"
-	// MaterializationCategoryUnsupportedReference identifies an unsupported local reference form.
-	MaterializationCategoryUnsupportedReference MaterializationErrorCategory = "unsupported_reference"
-	// MaterializationCategoryInvalidReference identifies a malformed local reference fragment.
-	MaterializationCategoryInvalidReference MaterializationErrorCategory = "invalid_reference"
-	// MaterializationCategoryReferenceCycle identifies recursion without a finite solution.
-	MaterializationCategoryReferenceCycle MaterializationErrorCategory = "reference_cycle"
-	// MaterializationCategoryUnsupportedRequired identifies unsupported required semantics.
-	MaterializationCategoryUnsupportedRequired MaterializationErrorCategory = "unsupported_required_semantics"
-	// MaterializationCategoryGeneratedValueInvalid identifies invalid synthesis output.
-	MaterializationCategoryGeneratedValueInvalid MaterializationErrorCategory = "generated_value_invalid"
-	// MaterializationCategoryUnsupportedMaterialization identifies an unsupported strategy.
-	MaterializationCategoryUnsupportedMaterialization MaterializationErrorCategory = "unsupported_materialization"
-)
-
-// MaterializationError describes a deterministic example-generation failure.
-// Path is a logical instance/materialization location rendered in JSON Pointer-like notation;
-// it is not a JSON Schema pointer.
-type MaterializationError struct {
-	Cause    error
-	Code     MaterializationErrorCode
-	Category MaterializationErrorCategory
-	Path     string
-}
 
 // exampleMaterializer selects and validates one deterministic example value.
 type exampleMaterializer struct {
-	validatorError error
-	semantic       *schemaSemanticView
-	activeRefs     map[string]int
-	rootValidator  *jsonschema.Schema
-	valueSearch    *valueSearch
-	mode           ExampleMode
-	budget         searchBudget
-	depth          int
-	rootDepth      int
+	validatorError error               // compilation failure retained for the first validation attempt
+	semantic       *schemaSemanticView // resolves effective constraints at each level
+	activeRefs     map[string]int      // references on the current recursion path
+	rootValidator  *jsonschema.Schema  // checks complete candidates against the input schema
+	valueSearch    *valueSearch        // local retry state shared by sibling values
+	mode           ExampleMode         // controls the preference for optional properties
+	budget         searchBudget        // bounds backtracking across the entire document
+	depth          int                 // current structural recursion depth
+	rootDepth      int                 // distinguishes the outer root from nested searches at the same path
 }
 
 // materializationCandidate records an explicit value and its source keyword.
 type materializationCandidate struct {
-	value  any
-	source string
+	value  any    // proposed instance before validation
+	source string // keyword that supplied this candidate
 }
 
 // candidateValidationError describes why one candidate was rejected.
 type candidateValidationError struct {
-	path    string
-	keyword string
-	reason  string
+	path    string // logical location of the rejected value
+	keyword string // assertion that failed
+	reason  string // detail included in the diagnostic
 }
 
 // exactNumericBounds stores the combined inclusive/exclusive numeric interval.
 type exactNumericBounds struct {
-	lower, upper       *big.Rat
-	lowerExclusive     bool
-	upperExclusive     bool
-	hasLower, hasUpper bool
-}
-
-// Error implements error.
-func (err *MaterializationError) Error() string {
-	if err == nil {
-		return "<nil>"
-	}
-
-	message := "materialize example: " + string(err.Category)
-	if err.Path != "" {
-		message += " at " + err.Path
-	}
-	if err.Cause != nil {
-		message += ": " + err.Cause.Error()
-	}
-
-	return message
-}
-
-// Unwrap returns the underlying reference or validation failure.
-func (err *MaterializationError) Unwrap() error {
-	if err == nil {
-		return nil
-	}
-
-	return err.Cause
-}
-
-// Is maps materialization codes to public sentinel errors.
-func (err *MaterializationError) Is(target error) bool {
-	if err == nil {
-		return false
-	}
-
-	switch target {
-	case ErrMaterializationUnsatisfiable:
-		return err.Code == MaterializationCodeUnsatisfiable
-	case ErrUnsupportedMaterialization:
-		return err.Code == MaterializationCodeUnsupported
-	case ErrUnsupportedRequiredSemantics:
-		return err.Code == MaterializationCodeUnsupportedRequired
-	case ErrUnsupportedSchemaReference:
-		return err.Code == MaterializationCodeUnsupportedReference
-	case ErrInvalidSchemaPointer:
-		return err.Code == MaterializationCodeInvalidReference
-	case ErrGeneratedValueInvalid:
-		return err.Code == MaterializationCodeGeneratedValueInvalid
-	default:
-		return false
-	}
+	lower          *big.Rat // exact minimum before rounding
+	upper          *big.Rat // exact maximum before rounding
+	lowerExclusive bool     // excludes the lower endpoint
+	upperExclusive bool     // excludes the upper endpoint
+	hasLower       bool     // distinguishes a missing minimum from zero
+	hasUpper       bool     // distinguishes a missing maximum from zero
 }
 
 // newExampleMaterializer creates a materializer for one parsed document.
-func newExampleMaterializer(doc schemaDocument, mode ExampleMode) *exampleMaterializer {
+func newExampleMaterializer(doc *schemaDocument, mode ExampleMode) *exampleMaterializer {
 	validator, err := compileMaterializationValidator(doc.Raw)
-	view := newSchemaSemanticViewPointer(doc)
+	view := newSchemaSemanticView(doc)
+	view.deferRecursiveRefs = true
 	view.conservativeUnevaluated = true
+
 	return &exampleMaterializer{
-		semantic:   view,
+		semantic:   &view,
 		mode:       mode,
 		activeRefs: make(map[string]int),
 		budget: searchBudget{
@@ -188,24 +90,6 @@ func newExampleMaterializer(doc schemaDocument, mode ExampleMode) *exampleMateri
 		rootValidator:  validator,
 		validatorError: err,
 	}
-}
-
-// materialize builds one valid value or returns a structured failure.
-func (materializer *exampleMaterializer) materialize(node schemaValue) (any, error) {
-	effective, err := materializer.semantic.effective(node)
-	if err != nil {
-		return nil, materializationReferenceError(err, schemaPath{})
-	}
-
-	if materializer.validatorError != nil {
-		return nil, newMaterializationError(
-			MaterializationCodeUnsupported,
-			MaterializationCategoryUnsupportedMaterialization,
-			"#", materializer.validatorError,
-		)
-	}
-
-	return materializer.materializeEffective(effective, schemaPath{})
 }
 
 // compileMaterializationValidator compiles one in-memory root schema
@@ -224,21 +108,29 @@ func compileMaterializationValidator(raw any) (*jsonschema.Schema, error) {
 	return validator, nil
 }
 
+// materialize builds one valid value or returns a structured failure.
+func (materializer *exampleMaterializer) materialize(node schemaValue) (any, error) {
+	effective, err := materializer.semantic.effective(node)
+	if err != nil {
+		return nil, materializationReferenceError(err, schemaPath{})
+	}
+
+	if materializer.validatorError != nil {
+		return nil, newExampleError(ExampleUnsupported, "#", materializer.validatorError)
+	}
+
+	return materializer.materializeEffective(effective, schemaPath{})
+}
+
 // validateRoot applies the authoritative independent validator once per output.
 func (materializer *exampleMaterializer) validateRoot(value any) error {
 	if materializer.validatorError != nil {
-		return newMaterializationError(
-			MaterializationCodeUnsupported,
-			MaterializationCategoryUnsupportedMaterialization,
-			"#",
-			materializer.validatorError,
-		)
+		return newExampleError(ExampleUnsupported, "#", materializer.validatorError)
 	}
 
 	if err := materializer.rootValidator.Validate(value); err != nil {
-		return newMaterializationError(
-			MaterializationCodeGeneratedValueInvalid,
-			MaterializationCategoryGeneratedValueInvalid,
+		return newExampleError(
+			ExampleInvalidValue,
 			"#",
 			fmt.Errorf("final schema validation: %w", err),
 		)
@@ -258,15 +150,21 @@ func (materializer *exampleMaterializer) materializeAt(node schemaValue, path sc
 }
 
 // materializeEffective selects the first accepted candidate from bounded search.
-func (materializer *exampleMaterializer) materializeEffective(effective effectiveSchema, path schemaPath) (any, error) {
+func (materializer *exampleMaterializer) materializeEffective(
+	effective effectiveSchema,
+	path schemaPath,
+) (any, error) {
 	var result any
+
 	found, err := materializer.searchEffective(effective, path, func(value any) bool {
 		result = cloneJSONValue(value)
+
 		return true
 	})
 	if err != nil {
 		return nil, err
 	}
+
 	if !found {
 		return nil, generationSearchError(effective, path)
 	}
@@ -281,13 +179,13 @@ func (materializer *exampleMaterializer) materializeDeferredReference(
 	path schemaPath,
 ) (any, error) {
 	var value any
+
 	hasValue := false
 
 	for _, ref := range effective.deferredRefs {
 		if materializer.activeRefs[ref] > 0 {
-			return nil, newMaterializationError(
-				MaterializationCodeReferenceRecursion,
-				MaterializationCategoryReferenceCycle,
+			return nil, newExampleError(
+				ExampleRefCycle,
 				materializationKeywordPath(path, "$ref"),
 				ErrSchemaReferenceCycle,
 			)
@@ -301,18 +199,19 @@ func (materializer *exampleMaterializer) materializeDeferredReference(
 		materializer.activeRefs[ref]++
 		candidate, err := materializer.materializeAt(target, path)
 		materializer.activeRefs[ref]--
+
 		if materializer.activeRefs[ref] <= 0 {
 			delete(materializer.activeRefs, ref)
 		}
+
 		if err != nil {
 			return nil, err
 		}
 
 		if hasValue {
 			if !equalJSONValue(value, candidate) {
-				return nil, newMaterializationError(
-					MaterializationCodeUnsupported,
-					MaterializationCategoryUnsupportedMaterialization,
+				return nil, newExampleError(
+					ExampleUnsupported,
 					materializationKeywordPath(path, "$ref"),
 					ErrUnsupportedMaterialization,
 				)
@@ -325,6 +224,7 @@ func (materializer *exampleMaterializer) materializeDeferredReference(
 
 	local := effective
 	local.deferredRefs = nil
+
 	if err := validateEffectiveInstance(materializer.semantic, local, value, path); err != nil {
 		return nil, err
 	}
@@ -337,26 +237,333 @@ func (materializer *exampleMaterializer) explicitCandidates(schema effectiveSche
 	var candidates []materializationCandidate
 
 	for _, value := range schema.consts() {
-		candidates = append(candidates, materializationCandidate{value: value, source: "const"})
+		candidates = append(candidates, materializationCandidate{
+			value:  value,
+			source: "const",
+		})
 	}
 
 	for _, raw := range schema.keywordValues("examples") {
 		for _, value := range asSlice(raw) {
-			candidates = append(candidates, materializationCandidate{value: value, source: "examples"})
+			candidates = append(candidates, materializationCandidate{
+				value:  value,
+				source: "examples",
+			})
 		}
 	}
 
 	if value, ok := schema.annotation("default"); ok {
-		candidates = append(candidates, materializationCandidate{value: value, source: "default"})
+		candidates = append(candidates, materializationCandidate{
+			value:  value,
+			source: "default",
+		})
 	}
 
 	for _, raw := range schema.enums() {
 		for _, value := range asSlice(raw) {
-			candidates = append(candidates, materializationCandidate{value: value, source: "enum"})
+			candidates = append(candidates, materializationCandidate{
+				value:  value,
+				source: "enum",
+			})
 		}
 	}
 
 	return candidates
+}
+
+// synthesizeArray materializes a useful array within the declared item bounds,
+// then satisfies contains and item-count requirements without exceeding maxItems.
+// Tuple positions constrain the indexes that are present;
+// they do not impose a minimum length.
+// Each emitted index receives the conjunction of all applicable item schemas,
+// so heterogeneous tuple positions are not treated as homogeneous.
+func (materializer *exampleMaterializer) synthesizeArray(schema effectiveSchema, path schemaPath) ([]any, error) {
+	items, err := schema.arrayItems(materializer.semantic)
+	if err != nil {
+		return nil, materializationReferenceError(err, path)
+	}
+
+	contains, err := schema.arrayContains(materializer.semantic)
+	if err != nil {
+		return nil, materializationReferenceError(err, path)
+	}
+
+	unevaluated, err := schema.unevaluatedItems(materializer.semantic)
+	if err != nil {
+		return nil, materializationReferenceError(err, path)
+	}
+
+	minimum, maximum := arrayBounds(schema)
+	if minimum > maximum || arrayContainsContradiction(contains) {
+		return nil, newExampleError(
+			ExampleUnsatisfiable,
+			materializationKeywordPath(path, "minItems"),
+			ErrMaterializationUnsatisfiable,
+		)
+	}
+
+	prefixLength := arrayPrefixLength(items)
+	// Tuple and prefix schemas constrain existing positions only.
+	// Limit the illustrative prefix to maxItems
+	// instead of treating omitted positions as a contradiction.
+	prefixLength = min(prefixLength, maximum)
+	result := make([]any, 0)
+
+	for index := range prefixLength {
+		item, hasItem, err := arrayItemSchemaAt(items, index)
+		if err != nil {
+			return nil, err
+		}
+
+		value, err := materializer.materializeArrayValue(
+			item,
+			hasItem,
+			result,
+			schema,
+			path,
+		)
+		if err != nil {
+			// A tuple position is optional unless minItems reaches it.
+			// If its schema cannot produce a value, retain the valid shorter prefix
+			// and let final validation decide whether the minimum is still met.
+			if len(result) >= minimum {
+				break
+			}
+
+			return nil, err
+		}
+
+		result = append(result, value)
+	}
+
+	if len(contains) == 0 {
+		// Item examples are useful for ordinary homogeneous arrays.
+		// Contains arrays are built separately so their match-count bounds stay explicit.
+		for _, example := range arrayItemExamples(items) {
+			if len(result) >= maximum {
+				break
+			}
+
+			item, hasItem, err := arrayItemSchemaAt(items, len(result))
+			if err != nil {
+				return nil, err
+			}
+
+			if hasItem &&
+				validateEffectiveInstance(materializer.semantic, item, example, path.appendArrayItem()) != nil {
+				continue
+			}
+
+			if !hasUniqueArrayItem(schema, result, example) {
+				continue
+			}
+
+			result = append(result, cloneJSONValue(example))
+		}
+	}
+
+	if len(result) == 0 && prefixLength == 0 && len(contains) == 0 && maximum > 0 {
+		item, hasItem, err := arrayItemSchemaAt(items, 0)
+		if err != nil {
+			return nil, err
+		}
+
+		if hasItem {
+			value, err := materializer.materializeArrayValue(item, true, result, schema, path)
+			if err != nil {
+				return nil, err
+			}
+
+			result = append(result, value)
+		}
+	}
+
+	for _, requirement := range contains {
+		// Reuse matching items before appending or replacing values.
+		for containsCount(materializer.semantic, requirement.Schema, result, path) < requirement.Minimum {
+			if len(result) >= maximum {
+				replaced := false
+
+				indices := replaceableArrayItemIndices(result, materializer.semantic, requirement.Schema, path)
+				for _, index := range indices {
+					item, hasItem, err := arrayItemSchemaAt(items, index)
+					if err != nil {
+						return nil, err
+					}
+
+					candidateSchema := combineOptionalArraySchemas(item, hasItem, requirement.Schema)
+
+					value, err := materializer.materializeArrayValue(
+						candidateSchema,
+						true,
+						result[:index],
+						schema,
+						path,
+					)
+					if err != nil {
+						if isMaterializationReferenceError(err) {
+							return nil, err
+						}
+
+						continue
+					}
+
+					result[index] = value
+					replaced = true
+
+					break
+				}
+
+				if replaced {
+					continue
+				}
+
+				return nil, newExampleError(
+					ExampleUnsupported,
+					materializationKeywordPath(path, "contains"),
+					ErrUnsupportedMaterialization,
+				)
+			}
+
+			item, hasItem, err := arrayItemSchemaAt(items, len(result))
+			if err != nil {
+				return nil, err
+			}
+
+			candidateSchema := combineOptionalArraySchemas(item, hasItem, requirement.Schema)
+
+			value, err := materializer.materializeArrayValue(candidateSchema, true, result, schema, path)
+			if err != nil {
+				return nil, err
+			}
+
+			if err := validateEffectiveInstance(
+				materializer.semantic,
+				requirement.Schema,
+				value,
+				path.appendArrayItem(),
+			); err != nil {
+				return nil, newExampleError(
+					ExampleUnsupported,
+					materializationKeywordPath(path, "contains"),
+					ErrUnsupportedMaterialization,
+				)
+			}
+
+			result = append(result, value)
+		}
+	}
+
+	for len(result) < minimum {
+		// Positions beyond an emitted tuple prefix use items/additionalItems first.
+		// In modern drafts, unevaluatedItems is the fallback
+		// for indexes outside prefixItems when no items schema applies.
+		item, hasItem, err := arrayItemSchemaAt(items, len(result))
+		if err != nil {
+			return nil, err
+		}
+
+		if !hasItem {
+			item, hasItem, err = combinedOptionalArraySchemas(unevaluated)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		value, err := materializer.materializeArrayValue(item, hasItem, result, schema, path)
+		if err != nil {
+			return nil, err
+		}
+
+		result = append(result, value)
+	}
+
+	if len(result) > maximum {
+		result = result[:maximum]
+	}
+
+	if err := validateEffectiveInstance(materializer.semantic, schema, result, path); err != nil {
+		if isMaterializationReferenceError(err) {
+			return nil, err
+		}
+
+		if isDefinitelyUnsatisfiable(schema) {
+			return nil, newExampleError(
+				ExampleUnsatisfiable,
+				validationPath(err, path),
+				ErrMaterializationUnsatisfiable,
+			)
+		}
+
+		return nil, newExampleError(
+			ExampleUnsupported,
+			validationPath(err, path),
+			ErrUnsupportedMaterialization,
+		)
+	}
+
+	return result, nil
+}
+
+// materializeArrayValue builds one item and, if uniqueItems rejects the normal value,
+// tries a bounded scalar alternative that is revalidated by its item schema.
+func (materializer *exampleMaterializer) materializeArrayValue(
+	item effectiveSchema,
+	hasItem bool,
+	values []any,
+	arraySchema effectiveSchema,
+	path schemaPath,
+) (any, error) {
+	var (
+		value any
+		err   error
+	)
+
+	if hasItem {
+		value, err = materializer.materializeEffective(item, path.appendArrayItem())
+	} else {
+		value = nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if hasUniqueArrayItem(arraySchema, values, value) {
+		return value, nil
+	}
+
+	for attempt := 1; attempt <= len(values)+16; attempt++ {
+		candidate, ok := uniqueArrayScalarCandidate(effectiveSchemaType(item), attempt)
+		if !ok || containsJSONValue(values, candidate) {
+			continue
+		}
+
+		if hasItem &&
+			validateEffectiveInstance(materializer.semantic, item, candidate, path.appendArrayItem()) != nil {
+			continue
+		}
+
+		return candidate, nil
+	}
+
+	return nil, newExampleError(
+		ExampleUnsupported,
+		materializationKeywordPath(path, "uniqueItems"),
+		ErrUnsupportedMaterialization,
+	)
+}
+
+// hasArrayItems reports whether at least one term declares array semantics.
+func (materializer *exampleMaterializer) hasArrayItems(schema effectiveSchema) bool {
+	items, err := schema.arrayItems(materializer.semantic)
+
+	return err == nil && len(items) > 0
+}
+
+// Error implements error.
+func (err *candidateValidationError) Error() string {
+	return fmt.Sprintf("candidate violates %s: %s", err.keyword, err.reason)
 }
 
 // stringCandidates returns the finite fallback
@@ -364,18 +571,26 @@ func (materializer *exampleMaterializer) explicitCandidates(schema effectiveSche
 func stringCandidates(schema effectiveSchema) []string {
 	candidates := make([]string, 0, 8)
 	minimum, maximum := stringBounds(schema)
+
+	if encoding, ok := schema.annotation("contentEncoding"); ok && encoding == "base64" {
+		candidates = append(candidates, "AA==")
+	}
+
 	if value, ok := knownPatternExample(schema); ok {
 		candidates = append(candidates, value)
 	}
+
 	if value, ok := formatStringExample(schema); ok {
 		candidates = append(candidates, value)
 	}
+
 	for _, value := range simplePatternExamples(schema) {
 		candidates = append(candidates, value)
 		if minimum <= maximum && minimum > 1 && minimum <= maxGeneratedStringLength {
 			candidates = append(candidates, strings.Repeat(value, minimum))
 		}
 	}
+
 	candidates = append(candidates, "<string>")
 
 	if minimum <= maximum && minimum <= maxGeneratedStringLength {
@@ -412,12 +627,14 @@ func dynamicPropertyNames(
 
 	result := make([]string, 0)
 	seen := make(map[string]struct{})
+
 	for _, raw := range nameSchema.keywordValues("examples") {
 		for _, value := range asSlice(raw) {
 			name, ok := value.(string)
 			if !ok || name == "" {
 				continue
 			}
+
 			if _, exists := seen[name]; exists {
 				continue
 			}
@@ -426,6 +643,7 @@ func dynamicPropertyNames(
 				if isMaterializationReferenceError(err) {
 					continue
 				}
+
 				continue
 			}
 
@@ -467,6 +685,7 @@ func objectBounds(schema effectiveSchema) (minimum int, hasMinimum bool, maximum
 			(!hasMinimum || value > minimum) {
 			minimum, hasMinimum = value, true
 		}
+
 		if value, ok := integerKeyword(term.Object, "maxProperties"); ok &&
 			(!hasMaximum || value < maximum) {
 			maximum, hasMaximum = value, true
@@ -479,19 +698,23 @@ func objectBounds(schema effectiveSchema) (minimum int, hasMinimum bool, maximum
 // scalarPlaceholder returns fallback value for a known scalar type.
 func scalarPlaceholder(schemaType string) (any, bool) {
 	value, ok := exampleScalarPlaceholders[schemaType]
+
 	return value, ok
 }
 
 // stringBounds returns the narrowest Unicode length interval across all terms.
 func stringBounds(schema effectiveSchema) (int, int) {
 	minimum, maximum := 0, int(^uint(0)>>1)
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
 		}
+
 		if value, ok := integerKeyword(term.Object, "minLength"); ok && value > minimum {
 			minimum = value
 		}
+
 		if value, ok := integerKeyword(term.Object, "maxLength"); ok && value < maximum {
 			maximum = value
 		}
@@ -506,24 +729,34 @@ func formatStringExample(schema effectiveSchema) (string, bool) {
 	switch format {
 	case "date":
 		return "2000-01-01", true
+
 	case "date-time":
 		return "2000-01-01T00:00:00Z", true
+
 	case "duration":
 		return "P1D", true
+
 	case "email", "idn-email":
 		return "user@example.com", true
+
 	case "hostname", "idn-hostname":
 		return "example.com", true
+
 	case "ipv4":
 		return "192.0.2.1", true
+
 	case "ipv6":
 		return "2001:db8::1", true
+
 	case "time":
 		return "00:00:00Z", true
+
 	case "uri", "uri-reference", "uri-template", "url":
 		return "https://example.com", true
+
 	case "uuid":
 		return "00000000-0000-4000-8000-000000000000", true
+
 	default:
 		return "", false
 	}
@@ -543,6 +776,7 @@ func asStringValue(value any, ok bool) string {
 func simplePatternExamples(schema effectiveSchema) []string {
 	values := make([]string, 0)
 	seen := make(map[string]struct{})
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
@@ -553,6 +787,7 @@ func simplePatternExamples(schema effectiveSchema) []string {
 			if _, exists := seen[value]; exists {
 				continue
 			}
+
 			seen[value] = struct{}{}
 			values = append(values, value)
 		}
@@ -578,9 +813,18 @@ func simplePatternValue(pattern string) (string, bool) {
 		prefix string
 		value  string
 	}{
-		{prefix: "^[a-z]{", value: "a"},
-		{prefix: "^[A-Z]{", value: "A"},
-		{prefix: "^[0-9]{", value: "0"},
+		{
+			prefix: "^[a-z]{",
+			value:  "a",
+		},
+		{
+			prefix: "^[A-Z]{",
+			value:  "A",
+		},
+		{
+			prefix: "^[0-9]{",
+			value:  "0",
+		},
 	} {
 		if !strings.HasPrefix(pattern, class.prefix) || !strings.HasSuffix(pattern, "}$") {
 			continue
@@ -620,12 +864,14 @@ func numberCandidates(schema effectiveSchema) []any {
 		candidate := new(big.Rat).Set(bounds.lower)
 		if integer {
 			candidate.SetInt(exactRatCeil(candidate))
+
 			if bounds.lowerExclusive && candidate.Cmp(bounds.lower) <= 0 {
 				candidate.Add(candidate, big.NewRat(1, 1))
 			}
 		} else if bounds.lowerExclusive {
 			candidate.Add(candidate, exactDecimalUnit(candidate))
 		}
+
 		result = appendNumber(result, candidate)
 	}
 
@@ -633,18 +879,21 @@ func numberCandidates(schema effectiveSchema) []any {
 		candidate := new(big.Rat).Set(bounds.upper)
 		if integer {
 			candidate.SetInt(exactRatFloor(candidate))
+
 			if bounds.upperExclusive && candidate.Cmp(bounds.upper) >= 0 {
 				candidate.Sub(candidate, big.NewRat(1, 1))
 			}
 		} else if bounds.upperExclusive {
 			candidate.Sub(candidate, exactDecimalUnit(candidate))
 		}
+
 		result = appendNumber(result, candidate)
 	}
 
 	if bounds.hasLower && bounds.hasUpper && bounds.lower.Cmp(bounds.upper) < 0 && !integer {
 		midpoint := new(big.Rat).Add(bounds.lower, bounds.upper)
 		midpoint.Quo(midpoint, big.NewRat(2, 1))
+
 		result = appendNumber(result, midpoint)
 	}
 
@@ -664,20 +913,24 @@ func numberCandidates(schema effectiveSchema) []any {
 		if bounds.hasLower {
 			factor := exactRatCeil(new(big.Rat).Quo(bounds.lower, multiple))
 			candidate := new(big.Rat).Mul(multiple, new(big.Rat).SetInt(factor))
+
 			if bounds.lowerExclusive && candidate.Cmp(bounds.lower) <= 0 {
 				factor.Add(factor, big.NewInt(1))
 				candidate.Mul(multiple, new(big.Rat).SetInt(factor))
 			}
+
 			result = appendNumber(result, candidate)
 		}
 
 		if bounds.hasUpper {
 			factor := exactRatFloor(new(big.Rat).Quo(bounds.upper, multiple))
 			candidate := new(big.Rat).Mul(multiple, new(big.Rat).SetInt(factor))
+
 			if bounds.upperExclusive && candidate.Cmp(bounds.upper) >= 0 {
 				factor.Sub(factor, big.NewInt(1))
 				candidate.Mul(multiple, new(big.Rat).SetInt(factor))
 			}
+
 			result = appendNumber(result, candidate)
 		}
 	}
@@ -701,6 +954,7 @@ func numericBounds(schema effectiveSchema) exactNumericBounds {
 			} else if bound, isNumber := asExactNumber(term.Object["exclusiveMinimum"]); isNumber {
 				value, exclusive = bound, true
 			}
+
 			updateLowerBound(&bounds, value, exclusive)
 		} else if value, ok := asExactNumber(term.Object["exclusiveMinimum"]); ok {
 			updateLowerBound(&bounds, value, true)
@@ -713,6 +967,7 @@ func numericBounds(schema effectiveSchema) exactNumericBounds {
 			} else if bound, isNumber := asExactNumber(term.Object["exclusiveMaximum"]); isNumber {
 				value, exclusive = bound, true
 			}
+
 			updateUpperBound(&bounds, value, exclusive)
 		} else if value, ok := asExactNumber(term.Object["exclusiveMaximum"]); ok {
 			updateUpperBound(&bounds, value, true)
@@ -728,7 +983,9 @@ func updateLowerBound(bounds *exactNumericBounds, value *big.Rat, exclusive bool
 	if bounds.hasLower {
 		comparison = value.Cmp(bounds.lower)
 	}
-	if !bounds.hasLower || comparison > 0 ||
+
+	if !bounds.hasLower ||
+		comparison > 0 ||
 		(comparison == 0 && exclusive && !bounds.lowerExclusive) {
 		bounds.lower, bounds.hasLower = value, true
 		bounds.lowerExclusive = exclusive
@@ -741,7 +998,9 @@ func updateUpperBound(bounds *exactNumericBounds, value *big.Rat, exclusive bool
 	if bounds.hasUpper {
 		comparison = value.Cmp(bounds.upper)
 	}
-	if !bounds.hasUpper || comparison < 0 ||
+
+	if !bounds.hasUpper ||
+		comparison < 0 ||
 		(comparison == 0 && exclusive && !bounds.upperExclusive) {
 		bounds.upper, bounds.hasUpper = value, true
 		bounds.upperExclusive = exclusive
@@ -752,6 +1011,7 @@ func updateUpperBound(bounds *exactNumericBounds, value *big.Rat, exclusive bool
 func exactRatCeil(value *big.Rat) *big.Int {
 	quotient, remainder := new(big.Int), new(big.Int)
 	quotient.QuoRem(value.Num(), value.Denom(), remainder)
+
 	if remainder.Sign() > 0 {
 		quotient.Add(quotient, big.NewInt(1))
 	}
@@ -763,6 +1023,7 @@ func exactRatCeil(value *big.Rat) *big.Int {
 func exactRatFloor(value *big.Rat) *big.Int {
 	quotient, remainder := new(big.Int), new(big.Int)
 	quotient.QuoRem(value.Num(), value.Denom(), remainder)
+
 	if remainder.Sign() < 0 {
 		quotient.Sub(quotient, big.NewInt(1))
 	}
@@ -778,6 +1039,7 @@ func exactDecimalUnit(value *big.Rat) *big.Rat {
 	}
 
 	unit := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil)
+
 	return new(big.Rat).SetFrac(big.NewInt(1), unit)
 }
 
@@ -795,242 +1057,27 @@ func exactNumberJSON(value *big.Rat) (json.Number, bool) {
 func exactDecimalScale(value *big.Int) (int, bool) {
 	denominator := new(big.Int).Set(value)
 	twoScale := 0
+
 	for denominator.Bit(0) == 0 {
 		denominator.Rsh(denominator, 1)
+
 		twoScale++
 	}
 
 	fiveScale := 0
 	five := big.NewInt(5)
+
 	for new(big.Int).Mod(denominator, five).Sign() == 0 {
 		denominator.Quo(denominator, five)
+
 		fiveScale++
 	}
+
 	if denominator.Cmp(big.NewInt(1)) != 0 {
 		return 0, false
 	}
 
 	return max(twoScale, fiveScale), true
-}
-
-// synthesizeArray materializes a useful array within the declared item bounds,
-// then satisfies contains and item-count requirements without exceeding maxItems.
-// Tuple positions constrain the indexes that are present;
-// they do not impose a minimum length.
-// Each emitted index receives the conjunction of all applicable item schemas,
-// so heterogeneous tuple positions are not treated as homogeneous.
-func (materializer *exampleMaterializer) synthesizeArray(schema effectiveSchema, path schemaPath) ([]any, error) {
-	items, err := schema.arrayItems(materializer.semantic)
-	if err != nil {
-		return nil, materializationReferenceError(err, path)
-	}
-
-	contains, err := schema.arrayContains(materializer.semantic)
-	if err != nil {
-		return nil, materializationReferenceError(err, path)
-	}
-
-	unevaluated, err := schema.unevaluatedItems(materializer.semantic)
-	if err != nil {
-		return nil, materializationReferenceError(err, path)
-	}
-
-	minimum, maximum := arrayBounds(schema)
-	if minimum > maximum || arrayContainsContradiction(contains) {
-		return nil, newMaterializationError(
-			MaterializationCodeUnsatisfiable,
-			MaterializationCategoryUnsatisfiableSchema,
-			materializationKeywordPath(path, "minItems"),
-			ErrMaterializationUnsatisfiable,
-		)
-	}
-
-	prefixLength := arrayPrefixLength(items)
-	// Tuple and prefix schemas constrain existing positions only.
-	// Limit the illustrative prefix to maxItems
-	// instead of treating omitted positions as a contradiction.
-	prefixLength = min(prefixLength, maximum)
-	result := make([]any, 0)
-	for index := range prefixLength {
-		item, hasItem, err := arrayItemSchemaAt(items, index)
-		if err != nil {
-			return nil, err
-		}
-
-		value, err := materializer.materializeArrayValue(
-			item,
-			hasItem,
-			result,
-			schema,
-			path,
-		)
-		if err != nil {
-			// A tuple position is optional unless minItems reaches it.
-			// If its schema cannot produce a value, retain the valid shorter prefix
-			// and let final validation decide whether the minimum is still met.
-			if len(result) >= minimum {
-				break
-			}
-
-			return nil, err
-		}
-		result = append(result, value)
-	}
-
-	if len(contains) == 0 {
-		// Item examples are useful for ordinary homogeneous arrays.
-		// Contains arrays are built separately so their match-count bounds stay explicit.
-		for _, example := range arrayItemExamples(items) {
-			if len(result) >= maximum {
-				break
-			}
-
-			item, hasItem, err := arrayItemSchemaAt(items, len(result))
-			if err != nil {
-				return nil, err
-			}
-
-			if hasItem && validateEffectiveInstance(materializer.semantic, item, example, path.appendArrayItem()) != nil {
-				continue
-			}
-			if !hasUniqueArrayItem(schema, result, example) {
-				continue
-			}
-
-			result = append(result, cloneJSONValue(example))
-		}
-	}
-
-	if len(result) == 0 && prefixLength == 0 && len(contains) == 0 && maximum > 0 {
-		item, hasItem, err := arrayItemSchemaAt(items, 0)
-		if err != nil {
-			return nil, err
-		}
-
-		if hasItem {
-			value, err := materializer.materializeArrayValue(item, true, result, schema, path)
-			if err != nil {
-				return nil, err
-			}
-
-			result = append(result, value)
-		}
-	}
-
-	for _, requirement := range contains {
-		// Prefer an existing match;
-		// when the requirement still lacks enough matching values
-		// append or replace an emitted item.
-		for containsCount(materializer.semantic, requirement.Schema, result, path) < requirement.Minimum {
-			if len(result) >= maximum {
-				replaced := false
-				for _, index := range replaceableArrayItemIndices(result, materializer.semantic, requirement.Schema, path) {
-					item, hasItem, err := arrayItemSchemaAt(items, index)
-					if err != nil {
-						return nil, err
-					}
-
-					candidateSchema := combineOptionalArraySchemas(item, hasItem, requirement.Schema)
-					value, err := materializer.materializeArrayValue(candidateSchema, true, result[:index], schema, path)
-					if err != nil {
-						if isMaterializationReferenceError(err) {
-							return nil, err
-						}
-
-						continue
-					}
-
-					result[index] = value
-					replaced = true
-					break
-				}
-
-				if replaced {
-					continue
-				}
-
-				return nil, newMaterializationError(
-					MaterializationCodeUnsupported,
-					MaterializationCategoryUnsupportedMaterialization,
-					materializationKeywordPath(path, "contains"),
-					ErrUnsupportedMaterialization,
-				)
-			}
-
-			item, hasItem, err := arrayItemSchemaAt(items, len(result))
-			if err != nil {
-				return nil, err
-			}
-
-			candidateSchema := combineOptionalArraySchemas(item, hasItem, requirement.Schema)
-			value, err := materializer.materializeArrayValue(candidateSchema, true, result, schema, path)
-			if err != nil {
-				return nil, err
-			}
-
-			if err := validateEffectiveInstance(materializer.semantic, requirement.Schema, value, path.appendArrayItem()); err != nil {
-				return nil, newMaterializationError(
-					MaterializationCodeUnsupported,
-					MaterializationCategoryUnsupportedMaterialization,
-					materializationKeywordPath(path, "contains"),
-					ErrUnsupportedMaterialization,
-				)
-			}
-			result = append(result, value)
-		}
-	}
-
-	for len(result) < minimum {
-		// Positions beyond an emitted tuple prefix use items/additionalItems first.
-		// In modern drafts, unevaluatedItems is the fallback
-		// for indexes outside prefixItems when no items schema applies.
-		item, hasItem, err := arrayItemSchemaAt(items, len(result))
-		if err != nil {
-			return nil, err
-		}
-
-		if !hasItem {
-			item, hasItem, err = combinedOptionalArraySchemas(unevaluated)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		value, err := materializer.materializeArrayValue(item, hasItem, result, schema, path)
-		if err != nil {
-			return nil, err
-		}
-
-		result = append(result, value)
-	}
-
-	if len(result) > maximum {
-		result = result[:maximum]
-	}
-
-	if err := validateEffectiveInstance(materializer.semantic, schema, result, path); err != nil {
-		if isMaterializationReferenceError(err) {
-			return nil, err
-		}
-
-		if isDefinitelyUnsatisfiable(schema) {
-			return nil, newMaterializationError(
-				MaterializationCodeUnsatisfiable,
-				MaterializationCategoryUnsatisfiableSchema,
-				validationPath(err, path),
-				ErrMaterializationUnsatisfiable,
-			)
-		}
-
-		return nil, newMaterializationError(
-			MaterializationCodeUnsupported,
-			MaterializationCategoryUnsupportedMaterialization,
-			validationPath(err, path),
-			ErrUnsupportedMaterialization,
-		)
-	}
-
-	return result, nil
 }
 
 // arrayPrefixLength returns the longest described tuple prefix across simultaneous terms.
@@ -1052,13 +1099,17 @@ func arrayPrefixLength(items []effectiveArrayItems) int {
 // only schemas explicitly selected by a term participate in the conjunction.
 func arrayItemSchemaAt(items []effectiveArrayItems, index int) (effectiveSchema, bool, error) {
 	var selected []effectiveSchema
+
 	for _, current := range items {
 		var item *effectiveSchema
+
 		switch {
 		case current.PrefixItems != nil && index < len(*current.PrefixItems):
 			item = &(*current.PrefixItems)[index]
+
 		case current.Items != nil:
 			item = current.Items
+
 		case current.AdditionalItems != nil:
 			item = current.AdditionalItems
 		}
@@ -1100,10 +1151,12 @@ func combineOptionalArraySchemas(item effectiveSchema, hasItem bool, contains ef
 // Tuple annotations are consumed at their own index by materializeEffective instead.
 func arrayItemExamples(items []effectiveArrayItems) []any {
 	var result []any
+
 	for _, current := range items {
 		if current.Items == nil {
 			continue
 		}
+
 		for _, raw := range current.Items.keywordValues("examples") {
 			result = append(result, asSlice(raw)...)
 		}
@@ -1125,60 +1178,22 @@ func hasUniqueArrayItem(schema effectiveSchema, values []any, candidate any) boo
 	return true
 }
 
-// materializeArrayValue builds one item and, if uniqueItems rejects the normal value,
-// tries a bounded scalar alternative that is revalidated by its item schema.
-func (materializer *exampleMaterializer) materializeArrayValue(
-	item effectiveSchema,
-	hasItem bool,
-	values []any,
-	arraySchema effectiveSchema,
-	path schemaPath,
-) (any, error) {
-	var value any
-	var err error
-	if hasItem {
-		value, err = materializer.materializeEffective(item, path.appendArrayItem())
-	} else {
-		value = nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if hasUniqueArrayItem(arraySchema, values, value) {
-		return value, nil
-	}
-
-	for attempt := 1; attempt <= len(values)+16; attempt++ {
-		candidate, ok := uniqueArrayScalarCandidate(effectiveSchemaType(item), attempt)
-		if !ok || containsJSONValue(values, candidate) {
-			continue
-		}
-		if hasItem && validateEffectiveInstance(materializer.semantic, item, candidate, path.appendArrayItem()) != nil {
-			continue
-		}
-		return candidate, nil
-	}
-
-	return nil, newMaterializationError(
-		MaterializationCodeUnsupported,
-		MaterializationCategoryUnsupportedMaterialization,
-		materializationKeywordPath(path, "uniqueItems"),
-		ErrUnsupportedMaterialization,
-	)
-}
-
 // uniqueArrayScalarCandidate returns a bounded alternative only for scalar types
 // whose values can be varied without inventing object or array structure.
 func uniqueArrayScalarCandidate(schemaType string, value int) (any, bool) {
 	switch schemaType {
 	case "string":
 		return fmt.Sprintf("<string>-%d", value), true
+
 	case "number", "integer":
 		return value, true
+
 	case "boolean":
 		return value%2 == 0, true
+
 	case "":
 		return value, true
+
 	default:
 		return nil, false
 	}
@@ -1187,6 +1202,7 @@ func uniqueArrayScalarCandidate(schemaType string, value int) (any, bool) {
 // containsCount counts items that independently validate against one contains schema.
 func containsCount(view *schemaSemanticView, schema effectiveSchema, values []any, path schemaPath) int {
 	count := 0
+
 	for _, value := range values {
 		if validateEffectiveInstance(view, schema, value, path.appendArrayItem()) == nil {
 			count++
@@ -1226,15 +1242,10 @@ func arrayContainsContradiction(requirements []effectiveArrayContains) bool {
 	return false
 }
 
-// hasArrayItems reports whether at least one term declares array semantics.
-func (materializer *exampleMaterializer) hasArrayItems(schema effectiveSchema) bool {
-	items, err := schema.arrayItems(materializer.semantic)
-	return err == nil && len(items) > 0
-}
-
 // arrayBounds returns the narrowest declared item-count interval.
 func arrayBounds(schema effectiveSchema) (int, int) {
 	minimum, maximum := 0, int(^uint(0)>>1)
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
@@ -1243,6 +1254,7 @@ func arrayBounds(schema effectiveSchema) (int, int) {
 		if value, ok := integerKeyword(term.Object, "minItems"); ok && value > minimum {
 			minimum = value
 		}
+
 		if value, ok := integerKeyword(term.Object, "maxItems"); ok && value < maximum {
 			maximum = value
 		}
@@ -1301,6 +1313,7 @@ func validateEffectiveInstance(
 	for _, group := range schema.compositionGroups {
 		valid := 0
 		uncertain := false
+
 		for _, branch := range group.branches {
 			uncertain = uncertain || (view.conservativeUnevaluated && annotationSensitiveSchema(branch))
 			if err := validateEffectiveInstance(view, branch, value, path); err == nil {
@@ -1338,21 +1351,25 @@ func validateSchemaTerm(view *schemaSemanticView, object map[string]any, value a
 			"type",
 			"value has the wrong type")
 	}
+
 	if expected, ok := object["const"]; ok && !equalJSONValue(value, expected) {
 		return newCandidateValidationError(
 			materializationKeywordPath(path, "const"),
 			"const",
 			"value differs from const")
 	}
+
 	if values := asSlice(object["enum"]); len(values) > 0 && !containsJSONValue(values, value) {
 		return newCandidateValidationError(
 			materializationKeywordPath(path, "enum"),
 			"enum",
 			"value is not an enum member")
 	}
+
 	if err := validateNotTerm(view, object, value, path); err != nil {
 		return err
 	}
+
 	if err := validateConditionalTerm(view, object, value, path); err != nil {
 		return err
 	}
@@ -1360,12 +1377,15 @@ func validateSchemaTerm(view *schemaSemanticView, object map[string]any, value a
 	if err := validateStringTerm(object, value, path); err != nil {
 		return err
 	}
+
 	if err := validateNumberTerm(object, value, path); err != nil {
 		return err
 	}
+
 	if err := validateObjectTerm(view, object, value, path); err != nil {
 		return err
 	}
+
 	if err := validateArrayTerm(view, object, value, path); err != nil {
 		return err
 	}
@@ -1389,9 +1409,11 @@ func validateNotTerm(view *schemaSemanticView, object map[string]any, value any,
 	if err != nil {
 		return materializationReferenceError(err, path)
 	}
+
 	if view.conservativeUnevaluated && annotationSensitiveSchema(nested) {
 		return nil
 	}
+
 	if err := validateEffectiveInstance(view, nested, value, path); err == nil {
 		return newCandidateValidationError(
 			materializationKeywordPath(path, "not"),
@@ -1409,6 +1431,7 @@ func validateConditionalTerm(view *schemaSemanticView, object map[string]any, va
 	if view.dialect == schemaDialectDraft4Compatible || view.dialect == schemaDialectDraft6 {
 		return nil
 	}
+
 	rawCondition, exists := object["if"]
 	if !exists {
 		return nil
@@ -1418,23 +1441,28 @@ func validateConditionalTerm(view *schemaSemanticView, object map[string]any, va
 	if !valid {
 		return nil
 	}
+
 	condition, err := view.effective(conditionNode)
 	if err != nil {
 		return materializationReferenceError(err, path)
 	}
+
 	if view.conservativeUnevaluated && annotationSensitiveSchema(condition) {
 		return nil
 	}
+
 	conditionErr := validateEffectiveInstance(view, condition, value, path)
 	if isMaterializationReferenceError(conditionErr) {
 		return conditionErr
 	}
+
 	conditionMatches := conditionErr == nil
 
 	keyword := "else"
 	if conditionMatches {
 		keyword = "then"
 	}
+
 	rawBranch, exists := object[keyword]
 	if !exists {
 		return nil
@@ -1444,6 +1472,7 @@ func validateConditionalTerm(view *schemaSemanticView, object map[string]any, va
 	if !valid {
 		return nil
 	}
+
 	branch, err := view.effective(branchNode)
 	if err != nil {
 		return materializationReferenceError(err, path)
@@ -1612,6 +1641,7 @@ func validateObjectTerm(view *schemaSemanticView, object map[string]any, value a
 	}
 
 	patterns := objectPatterns(object)
+
 	for name, instance := range properties {
 		matched := false
 		if _, ok := declared[name]; ok {
@@ -1625,6 +1655,7 @@ func validateObjectTerm(view *schemaSemanticView, object map[string]any, value a
 
 			matched = true
 			raw, ok := object["patternProperties"].(map[string]any)[pattern]
+
 			if !ok {
 				continue
 			}
@@ -1660,6 +1691,7 @@ func validateObjectTerm(view *schemaSemanticView, object map[string]any, value a
 					"additionalProperties",
 					"property is forbidden")
 			}
+
 			continue
 		}
 
@@ -1685,6 +1717,7 @@ func validateObjectTerm(view *schemaSemanticView, object map[string]any, value a
 			if err != nil {
 				return materializationReferenceError(err, path.appendProperty("propertyNames"))
 			}
+
 			for name := range properties {
 				if err := validateEffectiveInstance(view, effective, name, path.appendProperty(name)); err != nil {
 					return err
@@ -1718,6 +1751,7 @@ func validateObjectDependencies(
 			if _, array := raw.([]any); array {
 				raw = map[string]any{"required": raw}
 			}
+
 			node, valid := toSchemaValue(raw)
 			if !valid {
 				continue
@@ -1727,6 +1761,7 @@ func validateObjectDependencies(
 			if err != nil {
 				return materializationReferenceError(err, path)
 			}
+
 			if err := validateEffectiveInstance(view, nested, properties, path); err != nil {
 				return err
 			}
@@ -1748,6 +1783,7 @@ func validateUnevaluatedProperties(
 	if view.conservativeUnevaluated {
 		return nil
 	}
+
 	if view.dialect != schemaDialect201909 && view.dialect != schemaDialect202012 {
 		return nil
 	}
@@ -1756,10 +1792,12 @@ func validateUnevaluatedProperties(
 	if !exists {
 		return nil
 	}
+
 	node, valid := toSchemaValue(raw)
 	if !valid {
 		return nil
 	}
+
 	unevaluated, err := view.effective(node)
 	if err != nil {
 		return materializationReferenceError(err, path)
@@ -1769,13 +1807,16 @@ func validateUnevaluatedProperties(
 	for name := range declared {
 		evaluated[name] = struct{}{}
 	}
+
 	for name := range properties {
 		if _, exists := evaluated[name]; exists {
 			continue
 		}
+
 		for _, pattern := range patterns {
 			if pattern.MatchString(name) {
 				evaluated[name] = struct{}{}
+
 				break
 			}
 		}
@@ -1791,6 +1832,7 @@ func validateUnevaluatedProperties(
 		if _, exists := evaluated[name]; exists {
 			continue
 		}
+
 		if err := validateEffectiveInstance(view, unevaluated, value, path.appendProperty(name)); err != nil {
 			return err
 		}
@@ -1809,6 +1851,7 @@ func validateArrayTerm(view *schemaSemanticView, object map[string]any, value an
 
 	minimum, hasMinimum := integerKeyword(object, "minItems")
 	maximum, hasMaximum := integerKeyword(object, "maxItems")
+
 	if hasMinimum && len(items) < minimum {
 		return newCandidateValidationError(
 			materializationKeywordPath(path, "minItems"),
@@ -1835,6 +1878,7 @@ func validateArrayTerm(view *schemaSemanticView, object map[string]any, value an
 	}
 
 	effective := effectiveSchema{terms: []schemaValue{{Object: object}}}
+
 	term, err := effective.arrayItems(view)
 	if err != nil {
 		return materializationReferenceError(err, path)
@@ -1857,6 +1901,7 @@ func validateArrayTerm(view *schemaSemanticView, object map[string]any, value an
 	if err != nil {
 		return materializationReferenceError(err, path)
 	}
+
 	for _, requirement := range contains {
 		count := containsCount(view, requirement.Schema, items, path)
 		if count < requirement.Minimum {
@@ -1864,6 +1909,7 @@ func validateArrayTerm(view *schemaSemanticView, object map[string]any, value an
 			if requirement.Minimum != 1 {
 				keyword = "minContains"
 			}
+
 			return newCandidateValidationError(
 				materializationKeywordPath(path, keyword),
 				keyword,
@@ -1903,6 +1949,7 @@ func validateEffectiveUnevaluatedItems(
 	if err != nil {
 		return materializationReferenceError(err, path)
 	}
+
 	unevaluatedSchema, hasUnevaluated, _ := combinedOptionalArraySchemas(unevaluated)
 	if !hasUnevaluated {
 		return nil
@@ -1912,6 +1959,7 @@ func validateEffectiveUnevaluatedItems(
 	if err != nil {
 		return materializationReferenceError(err, path)
 	}
+
 	contains, err := schema.arrayContains(view)
 	if err != nil {
 		return materializationReferenceError(err, path)
@@ -1940,6 +1988,7 @@ func arrayItemEvaluated(items []effectiveArrayItems, index int) bool {
 		if current.PrefixItems != nil && index < len(*current.PrefixItems) {
 			return true
 		}
+
 		if current.Items != nil || current.AdditionalItems != nil {
 			return true
 		}
@@ -1968,6 +2017,7 @@ func arrayItemMatchesContains(
 func objectPatterns(object map[string]any) map[string]*regexp.Regexp {
 	patterns := make(map[string]*regexp.Regexp)
 	raw, ok := object["patternProperties"].(map[string]any)
+
 	if !ok {
 		return patterns
 	}
@@ -2010,6 +2060,7 @@ func schemaAllowsType(schema effectiveSchema, name string) bool {
 		names := schemaTypeNames(declaration)
 		allowed := slices.Contains(names, name) ||
 			(name == "integer" && slices.Contains(names, "number"))
+
 		if !allowed {
 			return false
 		}
@@ -2025,6 +2076,7 @@ func schemaTypeNames(value any) []string {
 	}
 
 	var result []string
+
 	for _, item := range asSlice(value) {
 		if name := asString(item); name != "" {
 			result = append(result, strings.ToLower(name))
@@ -2041,6 +2093,7 @@ func matchesSchemaType(value, declaration any) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -2052,26 +2105,32 @@ func matchesJSONType(value any, name string) bool {
 
 	case "boolean":
 		_, ok := value.(bool)
+
 		return ok
 
 	case "object":
 		_, ok := value.(map[string]any)
+
 		return ok
 
 	case "array":
 		_, ok := value.([]any)
+
 		return ok
 
 	case "string":
 		_, ok := value.(string)
+
 		return ok
 
 	case "number":
 		_, ok := asExactNumber(value)
+
 		return ok
 
 	case "integer":
 		number, ok := asExactNumber(value)
+
 		return ok && number.IsInt()
 
 	default:
@@ -2083,6 +2142,7 @@ func matchesJSONType(value any, name string) bool {
 func equalJSONValue(left, right any) bool {
 	if leftNumber, leftOK := asExactNumber(left); leftOK {
 		rightNumber, rightOK := asExactNumber(right)
+
 		return rightOK && leftNumber.Cmp(rightNumber) == 0
 	}
 
@@ -2140,6 +2200,7 @@ func integerKeyword(object map[string]any, keyword string) (int, bool) {
 
 	integer := value.Num().Int64()
 	maximum := int64(^uint(0) >> 1)
+
 	if integer > maximum {
 		return 0, false
 	}
@@ -2171,72 +2232,66 @@ func isFalseEffectiveSchema(schema effectiveSchema) bool {
 	return false
 }
 
-// Error implements error.
-func (err *candidateValidationError) Error() string {
-	return fmt.Sprintf("candidate violates %s: %s", err.keyword, err.reason)
-}
-
 // newCandidateValidationError creates a deterministic candidate failure.
 func newCandidateValidationError(path, keyword, reason string) *candidateValidationError {
-	return &candidateValidationError{path: path, keyword: keyword, reason: reason}
+	return &candidateValidationError{
+		path:    path,
+		keyword: keyword,
+		reason:  reason,
+	}
 }
 
-// newMaterializationError creates a structured generation failure.
-func newMaterializationError(
-	code MaterializationErrorCode,
-	category MaterializationErrorCategory,
-	path string,
-	cause error,
-) *MaterializationError {
-	return &MaterializationError{Code: code, Category: category, Path: path, Cause: cause}
+// newExampleError creates a structured generation failure.
+func newExampleError(code ExampleErrorCode, path string, cause error) *ExampleError {
+	return &ExampleError{
+		Code:  code,
+		Path:  path,
+		Cause: cause,
+	}
 }
 
 // materializationReferenceError converts resolver failures to generation failures.
 func materializationReferenceError(err error, path schemaPath) error {
 	var reference *schemaReferenceError
+
 	if !errors.As(err, &reference) {
 		return err
 	}
 
-	code := MaterializationCodeUnresolvedReference
-	category := MaterializationCategoryUnresolvedReference
+	code := ExampleUnresolvedRef
 
 	switch reference.Kind {
 	case schemaReferenceExternal:
-		code = MaterializationCodeExternalReference
-		category = MaterializationCategoryUnsupportedExternalReference
+		code = ExampleExternalRef
 
 	case schemaReferenceUnsupported:
-		code = MaterializationCodeUnsupportedReference
-		category = MaterializationCategoryUnsupportedReference
+		code = ExampleUnsupportedRef
 
 	case schemaReferenceInvalid:
-		code = MaterializationCodeInvalidReference
-		category = MaterializationCategoryInvalidReference
+		code = ExampleInvalidRef
 
 	case schemaReferenceCycle:
-		code = MaterializationCodeReferenceRecursion
-		category = MaterializationCategoryReferenceCycle
+		code = ExampleRefCycle
 	}
 
-	return newMaterializationError(code, category, materializationKeywordPath(path, "$ref"), err)
+	return newExampleError(code, materializationKeywordPath(path, "$ref"), err)
 }
 
 // isMaterializationReferenceError reports whether an error is reference-related.
 func isMaterializationReferenceError(err error) bool {
-	var materialization *MaterializationError
-	return errors.As(err, &materialization) &&
-		(materialization.Code == MaterializationCodeUnresolvedReference ||
-			materialization.Code == MaterializationCodeExternalReference ||
-			materialization.Code == MaterializationCodeUnsupportedReference ||
-			materialization.Code == MaterializationCodeInvalidReference ||
-			materialization.Code == MaterializationCodeReferenceRecursion)
+	var detail *ExampleError
+
+	return errors.As(err, &detail) &&
+		(detail.Code == ExampleUnresolvedRef ||
+			detail.Code == ExampleExternalRef ||
+			detail.Code == ExampleUnsupportedRef ||
+			detail.Code == ExampleInvalidRef ||
+			detail.Code == ExampleRefCycle)
 }
 
 // validationPath extracts a candidate failure path.
 func validationPath(err error, fallback schemaPath) string {
-	var validation *candidateValidationError
-	if errors.As(err, &validation) {
+	if validation, ok := errors.AsType[*candidateValidationError](err); ok {
 		return validation.path
 	}
 
@@ -2250,9 +2305,11 @@ func isDefinitelyUnsatisfiable(schema effectiveSchema) bool {
 		for _, branch := range group.branches {
 			if !isFalseEffectiveSchema(branch) && !isDefinitelyUnsatisfiable(branch) {
 				allBranchesUnsatisfiable = false
+
 				break
 			}
 		}
+
 		if allBranchesUnsatisfiable {
 			return true
 		}
@@ -2261,9 +2318,11 @@ func isDefinitelyUnsatisfiable(schema effectiveSchema) bool {
 	if schemaTypesContradict(schema) {
 		return true
 	}
+
 	if scalarEnumerationConstraintsContradict(schema) {
 		return true
 	}
+
 	if numericConstraintsDefinitelyUnsatisfiable(schema) {
 		return true
 	}
@@ -2286,18 +2345,21 @@ func isDefinitelyUnsatisfiable(schema effectiveSchema) bool {
 
 		minimum, minOK := integerKeyword(term.Object, "minItems")
 		maximum, maxOK := integerKeyword(term.Object, "maxItems")
+
 		if minOK && maxOK && minimum > maximum {
 			return true
 		}
 
 		minimum, minOK = integerKeyword(term.Object, "minLength")
 		maximum, maxOK = integerKeyword(term.Object, "maxLength")
+
 		if minOK && maxOK && minimum > maximum {
 			return true
 		}
 
 		minimum, minOK = integerKeyword(term.Object, "minProperties")
 		maximum, maxOK = integerKeyword(term.Object, "maxProperties")
+
 		if minOK && maxOK && minimum > maximum {
 			return true
 		}
@@ -2332,9 +2394,11 @@ func scalarEnumerationConstraintsContradict(schema effectiveSchema) bool {
 		members := asSlice(enums[0])
 		for _, candidate := range members {
 			admissible := true
+
 			for _, other := range enums[1:] {
 				if !containsJSONValue(asSlice(other), candidate) {
 					admissible = false
+
 					break
 				}
 			}
@@ -2358,9 +2422,11 @@ func scalarEnumerationConstraintsContradict(schema effectiveSchema) bool {
 	if len(constants) == 0 && len(enums) == 1 {
 		for _, candidate := range asSlice(enums[0]) {
 			valid := true
+
 			for _, declaration := range schema.types() {
 				if !matchesSchemaType(candidate, declaration) {
 					valid = false
+
 					break
 				}
 			}
@@ -2388,7 +2454,8 @@ func numericConstraintsDefinitelyUnsatisfiable(schema effectiveSchema) bool {
 	}
 
 	bounds := numericBounds(schema)
-	if bounds.hasLower && bounds.hasUpper &&
+	if bounds.hasLower &&
+		bounds.hasUpper &&
 		(bounds.lower.Cmp(bounds.upper) > 0 ||
 			(bounds.lower.Cmp(bounds.upper) == 0 &&
 				(bounds.lowerExclusive || bounds.upperExclusive))) {
@@ -2400,10 +2467,12 @@ func numericConstraintsDefinitelyUnsatisfiable(schema effectiveSchema) bool {
 		if bounds.lowerExclusive && new(big.Rat).SetInt(first).Cmp(bounds.lower) <= 0 {
 			first.Add(first, big.NewInt(1))
 		}
+
 		last := exactRatFloor(bounds.upper)
 		if bounds.upperExclusive && new(big.Rat).SetInt(last).Cmp(bounds.upper) >= 0 {
 			last.Sub(last, big.NewInt(1))
 		}
+
 		if first.Cmp(last) > 0 {
 			return true
 		}
@@ -2425,14 +2494,18 @@ func numericConstraintsDefinitelyUnsatisfiable(schema effectiveSchema) bool {
 
 		first := exactRatCeil(new(big.Rat).Quo(bounds.lower, multiple))
 		firstCandidate := new(big.Rat).Mul(multiple, new(big.Rat).SetInt(first))
+
 		if bounds.lowerExclusive && firstCandidate.Cmp(bounds.lower) <= 0 {
 			first.Add(first, big.NewInt(1))
 		}
+
 		last := exactRatFloor(new(big.Rat).Quo(bounds.upper, multiple))
 		lastCandidate := new(big.Rat).Mul(multiple, new(big.Rat).SetInt(last))
+
 		if bounds.upperExclusive && lastCandidate.Cmp(bounds.upper) >= 0 {
 			last.Sub(last, big.NewInt(1))
 		}
+
 		if first.Cmp(last) > 0 {
 			return true
 		}
@@ -2466,15 +2539,19 @@ func pathPointer(path schemaPath) string {
 	}
 
 	var builder strings.Builder
+
 	builder.WriteByte('#')
+
 	for _, segment := range path.segments {
 		builder.WriteByte('/')
+
 		if segment.kind == schemaPathArrayItem {
 			builder.WriteString("items")
+
 			continue
 		}
 
-		builder.WriteString(strings.NewReplacer("~", "~0", "/", "~1").Replace(segment.value))
+		builder.WriteString(pointer.Escape(segment.value))
 	}
 
 	return builder.String()
@@ -2487,5 +2564,8 @@ func materializationKeywordPath(path schemaPath, keyword string) string {
 
 // materializationKeywordPathValue returns a keyword location for a logical path.
 func materializationKeywordPathValue(path schemaPath, keyword string) string {
-	return pathPointer(path.append(schemaPathSegment{kind: schemaPathProperty, value: keyword}))
+	return pathPointer(path.append(schemaPathSegment{
+		kind:  schemaPathProperty,
+		value: keyword,
+	}))
 }

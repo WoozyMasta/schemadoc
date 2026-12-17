@@ -92,6 +92,8 @@ $defs:
       endpoint_ports:
         additionalProperties:
           additionalProperties:
+            maximum: 65535
+            minimum: 0
             type: integer
           type: object
         description: |-
@@ -136,7 +138,7 @@ $defs:
         additionalProperties: false
         description: Labels maps short numeric label IDs to values.
         patternProperties:
-          ^[0-9]+$:
+          ^-?[0-9]+$:
             type: string
         type: object
         x-order: "21"
@@ -152,12 +154,16 @@ $defs:
         x-order: "67"
       ports:
         additionalProperties:
+          maximum: 65535
+          minimum: 0
           type: integer
         description: Ports maps external service names to exposed port.
         type: object
         x-order: "300"
       timeout_by_endpoint:
         additionalProperties:
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
           type: integer
         description: TimeoutByEndpoint stores timeout per endpoint name.
         type: object
@@ -190,7 +196,10 @@ $defs:
         type: boolean
         x-order: "12"
       handshake_timeout:
+        default: 5000000000
         description: HandshakeTimeout sets TLS handshake timeout.
+        maximum: 9223372036854775807
+        minimum: -9223372036854775808
         type: integer
         x-order: "377"
       min_version:
@@ -226,7 +235,10 @@ $defs:
         type: integer
         x-order: "999"
       retry_delay:
+        default: 500000000
         description: Retry uses existing base retry-like duration style.
+        maximum: 9223372036854775807
+        minimum: -9223372036854775808
         type: integer
         x-order: "17"
       start:

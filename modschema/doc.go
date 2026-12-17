@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 /*
-Package modschema generates JSON Schema from Go types
-by running a temporary reflection helper with the Go toolchain.
-The target package must be importable;
-types in package main are not supported.
+Package modschema derives JSON Schema from type-checked Go source, including package main.
+It never runs model initializers or calls model methods.
+The Go toolchain may resolve dependencies and invoke build tools. Use trusted sources.
 
-Use [Generate] for one request or [NewGenerator] to reuse prepared helpers.
-Call [Generator.Close] to release a reusable session.
-Context-aware variants support cancellation of setup, execution,
-and waiting for a busy generator.
-
-Generate only from trusted modules:
-target packages and their transitive imports execute initialization code
-with the caller's permissions, without a sandbox.
-Go module checksums verify integrity, not trust.
+Use [Generate] for a single request.
+A [Generator] keeps package snapshots until [Generator.Reset].
+Reset the cache after editing the source.
+[GenerateDocument] returns an editable schema.
+[FromType] accepts an already checked Go type and shares
+[github.com/woozymasta/schemadoc/goschema.Policy] with runtime reflection.
 */
 package modschema

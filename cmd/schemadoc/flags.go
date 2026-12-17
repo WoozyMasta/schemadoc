@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -19,15 +19,15 @@ type cliOptions struct {
 	SchemaToDoc      schemaToDocCommand      `command:"schema2doc"  description:"Generate docs from JSON Schema"`
 }
 
-// moduleReflectFlags groups common module reflection flags.
-type moduleReflectFlags struct {
-	Comments          string `long:"comments"           description:"Go comment descriptions: preserve raw text or normalize to plain text" short:"C" default:"raw" choices:"raw;plain"`
-	PackagePath       string `long:"package"            description:"Go package import path where type is declared (optional; default: module path)" short:"p"`
-	TypeName          string `long:"type"               description:"Go type name (for example: Config)" short:"y" required:"yes"`
-	KeyNamer          string `long:"key-namer"          description:"Field name style for fields without explicit json tags" default:"none" choices:"none;snake;kebab;lower"`
-	TypeNamer         string `long:"type-namer"         description:"External definition names: package base or full import path with stable hash" default:"package" choices:"package;full"`
-	RootID            string `long:"root-id"            description:"Override generated root JSON Schema $id (absolute URI without fragment)"`
-	JSONSchemaVersion string `long:"jsonschema-version" description:"Override github.com/invopop/jsonschema version for helper module (for example: v0.14.0)"`
+// moduleSourceFlags groups common module source analysis flags.
+type moduleSourceFlags struct {
+	Comments    string `long:"comments"   description:"Go comment descriptions: preserve raw text or normalize to plain text"          default:"raw"     choices:"raw;plain" short:"C"`
+	PackagePath string `long:"package"    description:"Go package import path where type is declared (optional; default: module path)" short:"p"`
+	TypeName    string `long:"type"       description:"Go type name (for example: Config)" short:"y" required:"yes"`
+	KeyNamer    string `long:"key-namer"  description:"Field name style for fields without explicit json tags"                         default:"none"    choices:"none;snake;kebab;lower"`
+	TypeNamer   string `long:"type-namer" description:"External definition names: package base or full import path with stable hash"   default:"package" choices:"package;full"`
+	RootID      string `long:"root-id"    description:"Override generated root JSON Schema $id (absolute URI without fragment)"`
+	Tags        string `long:"tags"       description:"Schema tag syntax"                                                              default:"compact" choices:"compact;separate;description"`
 }
 
 // markdownRenderFlags groups document rendering flags.
@@ -93,9 +93,9 @@ type markdownExampleFlags struct {
 
 // moduleToMarkdownCommand wraps module-to-schema and schema-to-doc flows.
 type moduleToMarkdownCommand struct {
-	runner *cliRunner
+	runner *cliRunner // command I/O and build state
 
-	ModuleFlags moduleReflectFlags `group:"Module Reflection"`
+	ModuleFlags moduleSourceFlags `group:"Go Source"`
 	Args        struct {
 		Module string `positional-arg-name:"module" description:"Local module directory or remote module@version (optional; default: .)" default:"."`
 		Output string `positional-arg-name:"output" description:"Output document file path (optional; stdout when omitted)"`
@@ -110,46 +110,51 @@ type moduleToMarkdownCommand struct {
 
 // moduleToSchemaCommand generates JSON Schema from a Go module model.
 type moduleToSchemaCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		Module string `positional-arg-name:"module" description:"Local module directory or remote module@version (optional; default: .)" default:"."`
 		Output string `positional-arg-name:"output" description:"Output schema file path (optional; stdout when omitted)"`
 	} `positional-args:"yes"`
 
-	ModuleFlags moduleReflectFlags `group:"Module Reflection"`
-	JSONFlags   jsonFormatFlags    `group:"JSON Format" namespace:"json"`
+	ModuleFlags moduleSourceFlags `group:"Go Source"`
+	JSONFlags   jsonFormatFlags   `group:"JSON Format" namespace:"json"`
 }
 
 // moduleToJSONCommand generates a JSON example directly from a Go type.
 type moduleToJSONCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		Module string `positional-arg-name:"module" description:"Local module directory or remote module@version" default:"."`
 		Output string `positional-arg-name:"output" description:"Output JSON file path (optional; stdout when omitted)"`
 	} `positional-args:"yes"`
 
-	ModuleFlags  moduleReflectFlags `group:"Module Reflection"`
-	ExampleFlags exampleModeFlags   `group:"Example Generate"`
-	JSONFlags    jsonFormatFlags    `group:"JSON Format" namespace:"json"`
+	ModuleFlags  moduleSourceFlags `group:"Go Source"`
+	ExampleFlags exampleModeFlags  `group:"Example Generate"`
+	JSONFlags    jsonFormatFlags   `group:"JSON Format" namespace:"json"`
 }
 
 // moduleToYAMLCommand generates a YAML example directly from a Go type.
 type moduleToYAMLCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		Module string `positional-arg-name:"module" description:"Local module directory or remote module@version" default:"."`
 		Output string `positional-arg-name:"output" description:"Output YAML file path (optional; stdout when omitted)"`
 	} `positional-args:"yes"`
 
-	ModuleFlags  moduleReflectFlags     `group:"Module Reflection"`
-	ExampleFlags exampleModeFlags       `group:"Example Generate"`
-	YAMLFlags    moduleYAMLExampleFlags `group:"YAML Output" namespace:"yaml"`
+	ModuleFlags   moduleSourceFlags      `group:"Go Source"`
+	SourceRawPath string                 `long:"source-raw-path" description:"Schema URL for the YAML language server"`
+	ExampleFlags  exampleModeFlags       `group:"Example Generate"`
+	YAMLFlags     moduleYAMLExampleFlags `group:"YAML Output" namespace:"yaml"`
 }
 
 // schemaToDocCommand converts schema JSON to docs.
 type schemaToDocCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		Input  string `positional-arg-name:"input"  description:"Input schema file path (optional; stdin when omitted)"`
 		Output string `positional-arg-name:"output" description:"Output document file path (optional; stdout when omitted)"`
 	} `positional-args:"yes"`
@@ -163,8 +168,9 @@ type schemaToDocCommand struct {
 
 // schemaToJSONCommand generates example JSON payload from schema.
 type schemaToJSONCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		Input  string `positional-arg-name:"input"  description:"Input schema file path (optional; stdin when omitted)"`
 		Output string `positional-arg-name:"output" description:"Output json file path (optional; stdout when omitted)"`
 	} `positional-args:"yes"`
@@ -175,30 +181,35 @@ type schemaToJSONCommand struct {
 
 // schemaToYAMLCommand generates example YAML payload from schema.
 type schemaToYAMLCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		Input  string `positional-arg-name:"input"  description:"Input schema file path (optional; stdin when omitted)"`
 		Output string `positional-arg-name:"output" description:"Output yaml file path (optional; stdout when omitted)"`
 	} `positional-args:"yes"`
 
-	ExampleFlags exampleModeFlags `group:"Example Generate"`
-	YAMLFlags    yamlExampleFlags `group:"YAML Output" namespace:"yaml"`
+	SourceRawPath string           `long:"source-raw-path" description:"Schema URL for the YAML language server"`
+	ExampleFlags  exampleModeFlags `group:"Example Generate"`
+	YAMLFlags     yamlExampleFlags `group:"YAML Output" namespace:"yaml"`
 }
 
 // configCommand generates config example.
 type configCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		Output string `description:"Output file path (optional; stdout when omitted)" positional-arg-name:"output"`
 	} `positional-args:"yes"`
 
-	Mode string `description:"More (all) or fewer (required) optional fields" short:"m" long:"mode" default:"all" choices:"all;required"`
+	Mode         string `long:"mode"          description:"More (all) or fewer (required) optional fields" short:"m" default:"all" choices:"all;required"`
+	EditorSchema bool   `long:"editor-schema" description:"Emit the JSON Schema for partial jobs and defaults"`
 }
 
 // templateCommand exports built-in template.
 type templateCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		Output string `positional-arg-name:"output" description:"Output template file path (optional; stdout when omitted)"`
 	} `positional-args:"yes"`
 
@@ -207,8 +218,9 @@ type templateCommand struct {
 
 // schemaMergeCommand merges schemas using replace/merge actions.
 type schemaMergeCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		Input  string `positional-arg-name:"input"  description:"Input schema path (optional; overrides config source)"`
 		Output string `positional-arg-name:"output" description:"Output schema path (optional; overrides config target)"`
 	} `positional-args:"yes"`
@@ -228,6 +240,7 @@ type schemaMergeFlags struct {
 	Format               string         `long:"format"                 description:"Output format (inferred from output extension when omitted)" choices:"json;yaml" short:"f"`
 	ArrayOp              string         `long:"array-op"               description:"Array mode for CLI map operations" choices:"replace;append;append-unique"`
 	ObjectOp             string         `long:"object-op"              description:"Object mode for CLI map operations" choices:"merge;replace"`
+	ExpandEnv            bool           `long:"expand-env"             description:"Expand environment variables in merge config values"`
 	Check                bool           `long:"check"                  description:"Check rendered output against output file and exit non-zero on diff" short:"c"`
 	InPlace              bool           `long:"inplace"                description:"Write result to source schema path when output path is not provided"`
 	PruneUnreachableDefs bool           `long:"prune-unreachable-defs" description:"Remove unreachable entries from $defs after merge"`
@@ -235,11 +248,13 @@ type schemaMergeFlags struct {
 
 // buildCommand executes schemadoc jobs from config document.
 type buildCommand struct {
-	runner *cliRunner
-	Args   struct {
+	runner *cliRunner // command I/O and build state
+
+	Args struct {
 		ConfigPath string `description:"Config path (optional; default: ./schemadoc.build.yaml)" positional-arg-name:"config"`
 	} `positional-args:"yes"`
 
-	ConfigIndex int  `short:"i" long:"index" description:"Config document index: 0 runs all documents, 1..N runs one document" default:"0" validate-min:"0"`
-	Check       bool `short:"c" long:"check" description:"Check all selected build outputs without writing files"`
+	ConfigIndex int  `long:"index"      description:"Config document index: 0 runs all documents, 1..N runs one document" short:"i" default:"0" validate-min:"0"`
+	ExpandEnv   bool `long:"expand-env" description:"Expand environment variables in build config values"`
+	Check       bool `long:"check"      description:"Check all selected build outputs without writing files"              short:"c"`
 }

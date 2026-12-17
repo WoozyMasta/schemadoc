@@ -39,6 +39,7 @@ schema2yaml:
   mode: all
   output: testdata/generated/app.config.yaml
 schema2doc:
+  footer: true
   title: Testdata Reference (List + YAML Example)
   description: Golden fixture for list template with embedded required YAML example.
   template: list
@@ -64,6 +65,7 @@ mod2schema:
 
 schema: testdata/generated/app.schema.json
 schema2doc:
+  footer: true
   title: Testdata Reference (Table + JSON Example)
   description: Golden fixture for table template with embedded full JSON example.
   template: table
@@ -78,6 +80,7 @@ schema2doc:
 
 schema: testdata/generated/app.schema.json
 schema2doc:
+  footer: true
   title: Testdata Reference (HTML + YAML Example)
   description: Golden fixture for html template with embedded YAML example and rich comments.
   template: html

@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
 import "strings"
 
-// schemaDialect identifies the keyword semantics used by schema processing.
-type schemaDialect string
-
 const (
-	schemaDialectUnknown          schemaDialect = ""
+	// schemaDialectUnknown marks an absent or unrecognized dialect.
+	schemaDialectUnknown schemaDialect = ""
+	// schemaDialectDraft4Compatible groups draft 4 and compatible aliases.
 	schemaDialectDraft4Compatible schemaDialect = "draft4-compatible"
-	schemaDialectDraft6           schemaDialect = "draft-06"
-	schemaDialectDraft7           schemaDialect = "draft-07"
-	schemaDialect201909           schemaDialect = "2019-09"
-	schemaDialect202012           schemaDialect = "2020-12"
+	// schemaDialectDraft6 selects draft 6 keyword semantics.
+	schemaDialectDraft6 schemaDialect = "draft-06"
+	// schemaDialectDraft7 selects draft 7 keyword semantics.
+	schemaDialectDraft7 schemaDialect = "draft-07"
+	// schemaDialect201909 selects the 2019-09 vocabulary.
+	schemaDialect201909 schemaDialect = "2019-09"
+	// schemaDialect202012 selects the 2020-12 vocabulary.
+	schemaDialect202012 schemaDialect = "2020-12"
 )
 
 // draftAliases maps normalized aliases to one semantic dialect.
@@ -48,6 +51,14 @@ var draftAliases = map[string]schemaDialect{
 	"http://json-schema.org/draft/2020-12/schema":  schemaDialect202012,
 }
 
+// schemaDialect identifies the keyword semantics used by schema processing.
+type schemaDialect string
+
+// DetectDraft reports draft support info for a single $schema value.
+func DetectDraft(schemaURI string) DraftInfo {
+	return detectDraft(schemaURI)
+}
+
 // normalizeSchemaDialect converts a $schema value to one supported semantic dialect.
 func normalizeSchemaDialect(raw string) schemaDialect {
 	normalized := normalizeDraft(raw)
@@ -67,7 +78,11 @@ func detectDraft(raw string) DraftInfo {
 
 	dialect := normalizeSchemaDialect(raw)
 	if dialect == schemaDialectUnknown {
-		return DraftInfo{Raw: raw, Canonical: normalized, Supported: false}
+		return DraftInfo{
+			Raw:       raw,
+			Canonical: normalized,
+			Supported: false,
+		}
 	}
 
 	canonical := string(dialect)
@@ -75,7 +90,11 @@ func detectDraft(raw string) DraftInfo {
 		canonical = "draft-05"
 	}
 
-	return DraftInfo{Raw: raw, Canonical: canonical, Supported: true}
+	return DraftInfo{
+		Raw:       raw,
+		Canonical: canonical,
+		Supported: true,
+	}
 }
 
 // normalizeDraft normalizes draft strings for matching by lower-casing and trimming suffixes.
@@ -86,13 +105,9 @@ func normalizeDraft(raw string) string {
 		if trimmed == normalized {
 			break
 		}
+
 		normalized = trimmed
 	}
 
 	return normalized
-}
-
-// DetectDraft reports draft support info for a single $schema value.
-func DetectDraft(schemaURI string) DraftInfo {
-	return detectDraft(schemaURI)
 }

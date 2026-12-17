@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 // schemadoc generates CommonMark docs from JSON Schema.
 package main
@@ -17,21 +17,29 @@ import (
 )
 
 var (
-	Version    = "dev"
-	Commit     = "unknown"
-	BuildTime  time.Time
-	URL        = "https://github.com/woozymasta/schemadoc"
+	// Version identifies the release or a development build.
+	Version = "dev"
+	// Commit records the revision supplied by the linker.
+	Commit = "unknown"
+	// BuildTime holds the build timestamp in UTC when available.
+	BuildTime time.Time
+	// URL identifies the project in generated documentation.
+	URL = "https://github.com/woozymasta/schemadoc"
+	// _buildTime receives the RFC 3339 timestamp from the linker.
 	_buildTime string
 )
 
 // cliRunner executes CLI operations with custom IO streams.
 type cliRunner struct {
-	stdin       io.Reader
-	stdout      io.Writer
-	stderr      io.Writer
-	programName string
+	configPath  string        // Build input reserved against output aliases.
+	outputs     *buildOutputs // Pending artifacts for one build job.
+	stdin       io.Reader     // input stream for piped schemas
+	stdout      io.Writer     // destination for requested output
+	stderr      io.Writer     // diagnostic and progress stream
+	programName string        // executable name used in help text
 }
 
+// init parses the optional build timestamp without failing local builds.
 func init() {
 	if _buildTime == "" {
 		return
@@ -45,6 +53,7 @@ func init() {
 	BuildTime = parsed.UTC()
 }
 
+// main connects the command runner to the process streams and exit status.
 func main() {
 	os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
@@ -109,6 +118,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	if err := parser.EnsureBuiltinCommands(); err != nil {
 		writeCLIError(runner.stderr, err)
+
 		return 1
 	}
 
@@ -119,17 +129,19 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	var flagErr *flags.Error
-	if errors.As(err, &flagErr) {
+	if flagErr, ok := errors.AsType[*flags.Error](err); ok {
 		if flagErr.Type == flags.ErrHelp || flagErr.Type == flags.ErrVersion {
 			writeCLIError(runner.stdout, err)
+
 			return 0
 		}
 
 		writeCLIError(runner.stderr, err)
+
 		return 2
 	}
 
 	writeCLIError(runner.stderr, err)
+
 	return 1
 }

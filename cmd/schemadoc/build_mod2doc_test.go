@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -14,11 +14,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg"
+	"github.com/woozymasta/jamle/yaml"
+	"github.com/woozymasta/schemadoc/cmd/schemadoc/internal/buildcfg"
 	"github.com/woozymasta/schemadoc/modschema"
-	"go.yaml.in/yaml/v3"
 )
 
+// TestCLI_ModuleExamples checks direct JSON and YAML output from Go types.
 func TestCLI_ModuleExamples(t *testing.T) {
 	dir := t.TempDir()
 	module := filepath.Join(findModuleRoot(t), "modschema", "testdata", "comments")
@@ -27,13 +28,19 @@ func TestCLI_ModuleExamples(t *testing.T) {
 	yamlPath := filepath.Join(dir, "example.yaml")
 	configPath := filepath.Join(dir, "build.yaml")
 	config := buildcfg.Config{
-		Schema:     schemaPath,
-		Mod2Schema: &buildcfg.Mod2SchemaStage{Module: module, Type: "Config", Comments: "plain"},
-		Mod2JSON:   &buildcfg.Schema2JSONStage{Output: jsonPath},
-		Mod2YAML:   &buildcfg.Mod2YAMLStage{Schema2YAMLStage: buildcfg.Schema2YAMLStage{Output: yamlPath}},
+		Schema: schemaPath,
+		Mod2Schema: &buildcfg.Mod2SchemaStage{
+			Module:   module,
+			Type:     "Config",
+			Comments: "plain",
+		},
+		Mod2JSON: &buildcfg.Schema2JSONStage{Output: jsonPath},
+		Mod2YAML: &buildcfg.Mod2YAMLStage{Schema2YAMLStage: buildcfg.Schema2YAMLStage{Output: yamlPath}},
 	}
 	writeBuildTestConfig(t, configPath, config)
+
 	var stdout, stderr bytes.Buffer
+
 	if code := run([]string{"build", configPath}, &stdout, &stderr); code != 0 {
 		t.Fatalf("build exit=%d: %s", code, stderr.String())
 	}
@@ -44,9 +51,23 @@ func TestCLI_ModuleExamples(t *testing.T) {
 	}
 
 	checkContainsAll(t, string(schema), []string{"Text spans physically wrapped source lines"})
-	for _, test := range []struct{ command, path string }{{"mod2json", jsonPath}, {"mod2yaml", yamlPath}} {
+
+	for _, test := range []struct {
+		command string
+		path    string
+	}{
+		{
+			command: "mod2json",
+			path:    jsonPath,
+		},
+		{
+			command: "mod2yaml",
+			path:    yamlPath,
+		},
+	} {
 		stdout.Reset()
 		stderr.Reset()
+
 		if code := run([]string{test.command, "--type", "Config", module}, &stdout, &stderr); code != 0 {
 			t.Fatalf("%s exit=%d: %s", test.command, code, stderr.String())
 		}
@@ -55,29 +76,48 @@ func TestCLI_ModuleExamples(t *testing.T) {
 		if err != nil || !bytes.Equal(built, stdout.Bytes()) {
 			t.Fatalf("%s build and direct output differ: %v", test.command, err)
 		}
+
 		if test.command == "mod2yaml" {
-			checkContainsAll(t, string(built), []string{"Text spans physically wrapped\n", "# source lines", "#\n"})
+			checkContainsAll(t, string(built), []string{
+				"Text spans physically wrapped\n",
+				"# source lines", "#\n",
+			})
 		}
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"mod2yaml", "--comments", "plain", "--type", "Config", module}, &stdout, &stderr); code != 0 {
+
+	if code := run(
+		[]string{
+			"mod2yaml", "--comments", "plain", "--type", "Config",
+			"--source-raw-path", "https://schemas.example.com/plain.json", module,
+		},
+		&stdout,
+		&stderr,
+	); code != 0 {
 		t.Fatalf("plain mod2yaml exit=%d: %s", code, stderr.String())
 	}
 
-	checkContainsAll(t, stdout.String(), []string{"Text spans physically wrapped source lines"})
+	checkContainsAll(t, stdout.String(), []string{
+		"# yaml-language-server: $schema=https://schemas.example.com/plain.json",
+		"Text spans physically wrapped source lines",
+	})
+
 	plainYAML := bytes.Clone(stdout.Bytes())
 	stdout.Reset()
 	stderr.Reset()
+
 	if code := run([]string{"build", "--check", configPath}, &stdout, &stderr); code != 0 {
 		t.Fatalf("check exit=%d: %s", code, stderr.String())
 	}
 
 	config.Mod2YAML.Comments = "plain"
+	config.Mod2YAML.SourceRawPath = "https://schemas.example.com/plain.json"
 	writeBuildTestConfig(t, configPath, config)
 	stdout.Reset()
 	stderr.Reset()
+
 	if code := run([]string{"build", configPath}, &stdout, &stderr); code != 0 {
 		t.Fatalf("plain build exit=%d: %s", code, stderr.String())
 	}
@@ -86,18 +126,21 @@ func TestCLI_ModuleExamples(t *testing.T) {
 	if err != nil || !bytes.Equal(builtPlain, plainYAML) {
 		t.Fatalf("plain build and direct output differ: %v", err)
 	}
+
 	if err := os.WriteFile(yamlPath, []byte("stale\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	stdout.Reset()
 	stderr.Reset()
+
 	if code := run([]string{"build", "--check", configPath}, &stdout, &stderr); code != 1 ||
 		!strings.Contains(stderr.String(), "stage mod2yaml") {
 		t.Fatalf("stale check exit=%d: %s", code, stderr.String())
 	}
 }
 
+// TestCLI_BuildModuleDocs compares build output with direct module commands.
 func TestCLI_BuildModuleDocs(t *testing.T) {
 	t.Parallel()
 
@@ -110,24 +153,33 @@ func TestCLI_BuildModuleDocs(t *testing.T) {
 	config := buildcfg.Config{
 		Schema: schemaPath,
 		Mod2Schema: &buildcfg.Mod2SchemaStage{
-			Module: moduleDir, Type: "Config", Comments: "plain",
-			RootID: "https://example.com/config.schema.json", JSONSchemaVersion: "v0.14.0",
+			Module:   moduleDir,
+			Type:     "Config",
+			Comments: "plain",
+			RootID:   "https://example.com/config.schema.json",
+			Tags:     "compact",
 		},
 		Mod2Doc: &buildcfg.Mod2DocStage{
 			Schema2DocStage: buildcfg.Schema2DocStage{
-				Output: rawPath, Title: "Comment reference", Wrap: 200,
+				Output: rawPath,
+				Title:  "Comment reference",
+				Wrap:   200,
 			},
 		},
 	}
 	plainConfig := config
 	plainConfig.Mod2Doc = &buildcfg.Mod2DocStage{
 		Schema2DocStage: buildcfg.Schema2DocStage{
-			Template: "table", Title: "Comment reference", Wrap: 200,
-			SourcePath: "custom-source", SourceRawPath: "https://example.com/raw.json",
+			Template:      "table",
+			Title:         "Comment reference",
+			Wrap:          200,
+			SourcePath:    "custom-source",
+			SourceRawPath: "https://example.com/raw.json",
 		},
 		Comments: "plain",
 	}
 	writeBuildTestConfig(t, configPath, config, plainConfig)
+
 	var stdout, stderr bytes.Buffer
 
 	if code := run([]string{"build", configPath}, &stdout, &stderr); code != 0 {
@@ -154,6 +206,7 @@ func TestCLI_BuildModuleDocs(t *testing.T) {
 		"the guide (https://example.com/guide)",
 	})
 	checkNotContainsAny(t, string(schemaBytes), []string{"# Allowed usage", "[the guide]:"})
+
 	rawDoc, err := os.ReadFile(rawPath)
 	if err != nil {
 		t.Fatal(err)
@@ -161,9 +214,16 @@ func TestCLI_BuildModuleDocs(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
+
 	args := []string{
-		"mod2doc", "--type", "Config", "--comments", "raw", "--title", "Comment reference", "--wrap", "200",
-		"--root-id", config.Mod2Schema.RootID, "--jsonschema-version", config.Mod2Schema.JSONSchemaVersion, moduleDir,
+		"mod2doc",
+		"--type", "Config",
+		"--comments", "raw",
+		"--title", "Comment reference",
+		"--wrap", "200",
+		"--source-path", schemaPath,
+		"--root-id", config.Mod2Schema.RootID,
+		"--tags", config.Mod2Schema.Tags, moduleDir,
 	}
 
 	if code := run(args, &stdout, &stderr); code != 0 {
@@ -174,17 +234,21 @@ func TestCLI_BuildModuleDocs(t *testing.T) {
 		t.Fatal("build mod2doc default differs from direct raw rendering")
 	}
 
-	checkContainsAll(t, string(rawDoc), []string{"module:example.com/comments.Config"})
+	checkContainsAll(t, string(rawDoc), []string{"config.schema.json"})
+
 	plainDoc, err := os.ReadFile(plainPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	checkContainsAll(t, string(plainDoc), []string{
-		"SomeType and SomeType.Method.", "the guide (https://example.com/guide)",
-		"custom-source", "https://example.com/raw.json",
+		"SomeType and SomeType.Method.",
+		"the guide (https://example.com/guide)",
+		"custom-source",
+		"https://example.com/raw.json",
 	})
 	checkNotContainsAny(t, string(plainDoc), []string{"module:example.com/comments.Config"})
+
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +277,7 @@ func TestCLI_BuildModuleDocs(t *testing.T) {
 	}
 
 	checkContainsAll(t, stderr.String(), []string{"stage mod2doc", "content differs"})
+
 	staleDoc, err := os.ReadFile(rawPath)
 	if err != nil || string(staleDoc) != "stale\n" {
 		t.Fatalf("check rewrote stale output: %q, error=%v", staleDoc, err)
@@ -224,11 +289,13 @@ func TestCLI_BuildModuleDocs(t *testing.T) {
 	}
 }
 
+// TestCLI_BuildModuleDocsBeforeMerge distinguishes source documentation from merged output.
 func TestCLI_BuildModuleDocsBeforeMerge(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	patchPath := filepath.Join(dir, "patch.json")
+
 	if err := os.WriteFile(patchPath, []byte(`"Merged description."`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +303,9 @@ func TestCLI_BuildModuleDocsBeforeMerge(t *testing.T) {
 	config := buildcfg.Config{
 		Schema: filepath.Join(dir, "config.schema.json"),
 		Mod2Schema: &buildcfg.Mod2SchemaStage{
-			Module: filepath.Join(findModuleRoot(t), "modschema", "testdata", "comments"),
-			Type:   "Config", Comments: "plain",
+			Module:   filepath.Join(findModuleRoot(t), "modschema", "testdata", "comments"),
+			Type:     "Config",
+			Comments: "plain",
 		},
 		Mod2Doc: &buildcfg.Mod2DocStage{
 			Schema2DocStage: buildcfg.Schema2DocStage{Output: filepath.Join(dir, "source.md")},
@@ -245,21 +313,40 @@ func TestCLI_BuildModuleDocsBeforeMerge(t *testing.T) {
 		},
 		Mod2JSON: &buildcfg.Schema2JSONStage{Output: filepath.Join(dir, "source.json")},
 		Mod2YAML: &buildcfg.Mod2YAMLStage{
-			Schema2YAMLStage: buildcfg.Schema2YAMLStage{Output: filepath.Join(dir, "source.yaml")},
+			Schema2YAMLStage: buildcfg.Schema2YAMLStage{
+				Output:        filepath.Join(dir, "source.yaml"),
+				SourceRawPath: "https://schemas.example.com/source.json",
+			},
 		},
-		Merge: &buildcfg.MergeStage{Patches: []buildcfg.MergePatch{{
-			File: patchPath, Target: "/$defs/Config/properties/text/description", Op: buildcfg.MergeOp{Node: "replace"},
-		}}},
+		Merge: &buildcfg.MergeStage{
+			Patches: []buildcfg.MergePatch{
+				{
+					File:   patchPath,
+					Target: "/$defs/Config/properties/text/description",
+					Op:     buildcfg.MergeOp{Node: "replace"},
+				},
+			},
+		},
 		Schema2JSON: &buildcfg.Schema2JSONStage{Output: filepath.Join(dir, "example.json")},
 		Schema2Doc:  &buildcfg.Schema2DocStage{Output: filepath.Join(dir, "merged.md")},
-		Schema2YAML: &buildcfg.Schema2YAMLStage{Output: filepath.Join(dir, "example.yaml")},
+		Schema2YAML: &buildcfg.Schema2YAMLStage{
+			Output:        filepath.Join(dir, "example.yaml"),
+			SourceRawPath: "https://schemas.example.com/merged.json",
+		},
 	}
 	configPath := filepath.Join(dir, "build.yaml")
 	writeBuildTestConfig(t, configPath, config)
+
 	var stdout, stderr bytes.Buffer
 
 	if code := run([]string{"build", configPath}, &stdout, &stderr); code != 0 {
 		t.Fatalf("build exit=%d: %s", code, stderr.String())
+	}
+
+	stderr.Reset()
+
+	if code := run([]string{"build", "--check", configPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("check merged schema exit=%d: %s", code, stderr.String())
 	}
 
 	last := -1
@@ -287,18 +374,50 @@ func TestCLI_BuildModuleDocsBeforeMerge(t *testing.T) {
 
 	checkNotContainsAny(t, string(sourceDoc), []string{"Merged description."})
 	checkContainsAll(t, string(mergedDoc), []string{"Merged description."})
+
 	sourceYAML, err := os.ReadFile(config.Mod2YAML.Output)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	mergedYAML, err := os.ReadFile(config.Schema2YAML.Output)
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	checkContainsAll(t, string(sourceYAML), []string{
+		"# yaml-language-server: $schema=https://schemas.example.com/source.json",
+	})
+	checkContainsAll(t, string(mergedYAML), []string{
+		"# yaml-language-server: $schema=https://schemas.example.com/merged.json",
+	})
 	checkNotContainsAny(t, string(sourceYAML), []string{"Merged description."})
 	checkContainsAll(t, string(mergedYAML), []string{"Merged description."})
+
+	before, err := os.ReadFile(config.Schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(patchPath, []byte(`"New description."`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stderr.Reset()
+
+	if code := run([]string{"build", "--check", configPath}, &stdout, &stderr); code != 1 {
+		t.Fatalf("stale merge exit=%d: %s", code, stderr.String())
+	}
+
+	checkContainsAll(t, stderr.String(), []string{"stage merge", "output differs"})
+
+	after, err := os.ReadFile(config.Schema)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("check modified the merged schema: %v", err)
+	}
 }
 
+// TestBuildModuleDocsValidation checks stage dependencies and inherited option names.
 func TestBuildModuleDocsValidation(t *testing.T) {
 	t.Parallel()
 
@@ -307,26 +426,59 @@ func TestBuildModuleDocsValidation(t *testing.T) {
 		body string
 		want string
 	}{
-		{"missing source", "mod2doc: {}", errMod2DocRequiresMod2Schema.Error()},
-		{"missing yaml source", "mod2yaml: {}", errModuleExampleRequiresMod2Schema.Error()},
-		{"missing json source", "mod2json: {}", errModuleExampleRequiresMod2Schema.Error()},
-		{"invalid yaml comments", "mod2schema: {type: Config}\nmod2yaml: {comments: invalid}", "comments"},
-		{"invalid schema comments", "mod2schema: {type: Config, comments: invalid}", "comments"},
-		{"invalid doc comments", "mod2schema: {type: Config}\nmod2doc: {comments: invalid}", "comments"},
-		{"duplicated source", "mod2schema: {type: Config}\nmod2doc: {module: .}", "module"},
-		{"duplicated version", "mod2schema: {type: Config}\nmod2doc: {jsonschema_version: v0.14.0}", "jsonschema_version"},
+		{
+			name: "missing source",
+			body: "mod2doc: {}",
+			want: errMod2DocRequiresMod2Schema.Error(),
+		},
+		{
+			name: "missing yaml source",
+			body: "mod2yaml: {}",
+			want: errModuleExampleRequiresMod2Schema.Error(),
+		},
+		{
+			name: "missing json source",
+			body: "mod2json: {}",
+			want: errModuleExampleRequiresMod2Schema.Error(),
+		},
+		{
+			name: "invalid yaml comments",
+			body: "mod2schema: {type: Config}\nmod2yaml: {comments: invalid}",
+			want: "comments",
+		},
+		{
+			name: "invalid schema comments",
+			body: "mod2schema: {type: Config, comments: invalid}",
+			want: "comments",
+		},
+		{
+			name: "invalid doc comments",
+			body: "mod2schema: {type: Config}\nmod2doc: {comments: invalid}",
+			want: "comments",
+		},
+		{
+			name: "duplicated source",
+			body: "mod2schema: {type: Config}\nmod2doc: {module: .}",
+			want: "module",
+		},
+		{
+			name: "duplicated tags",
+			body: "mod2schema: {type: Config}\nmod2doc: {tags: compact}",
+			want: "tags",
+		},
 	}
 
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "build.yaml")
 
 			if err := os.WriteFile(path, []byte("schema: missing.json\n"+test.body+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 
-			_, err := loadBuildConfig(path, 0)
+			_, err := loadBuildConfig(path, 0, false)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("loadBuildConfig error=%v, want %q", err, test.want)
 			}
@@ -338,30 +490,39 @@ func TestBuildModuleDocsValidation(t *testing.T) {
 	}
 }
 
+// TestBuildModuleDocsReuseAndCleanup checks repeated builds and failure paths without helper directories.
 func TestBuildModuleDocsReuseAndCleanup(t *testing.T) {
 	tempRoot := t.TempDir()
 	t.Setenv("TMP", tempRoot)
 	t.Setenv("TEMP", tempRoot)
 	t.Setenv("TMPDIR", tempRoot)
+
 	dir := t.TempDir()
-	generator := modschema.NewGenerator()
-	t.Cleanup(func() {
-		if err := generator.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	runner := &cliRunner{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
+	generator := new(modschema.Generator)
+
+	runner := &cliRunner{
+		stdin:  strings.NewReader(""),
+		stdout: io.Discard,
+		stderr: io.Discard,
+	}
 	config := buildcfg.Config{
 		Schema: filepath.Join(dir, "config.schema.json"),
 		Mod2Schema: &buildcfg.Mod2SchemaStage{
-			Module: filepath.Join(findModuleRoot(t), "modschema", "testdata", "comments"),
-			Type:   "Config", Comments: "plain",
+			Module:   filepath.Join(findModuleRoot(t), "modschema", "testdata", "comments"),
+			Type:     "Config",
+			Comments: "plain",
 		},
 		Mod2Doc: &buildcfg.Mod2DocStage{},
 	}
-	var workspaceDir string
 	templatePath := filepath.Join(dir, "custom.gotmpl")
-	templateText := "{{/*\nschemadoc:\n  output:\n    extension: .txt\n  postprocess: []\n*/ -}}\nCUSTOM DOC\n"
+	templateText := `{{/*
+schemadoc:
+  output:
+    extension: .txt
+  postprocess: []
+*/ -}}
+CUSTOM DOC
+`
 
 	if err := os.WriteFile(templatePath, []byte(templateText), 0o600); err != nil {
 		t.Fatal(err)
@@ -377,14 +538,8 @@ func TestBuildModuleDocsReuseAndCleanup(t *testing.T) {
 		}
 
 		dirs, err := filepath.Glob(filepath.Join(tempRoot, "schemadoc-mod2schema-*"))
-		if err != nil || len(dirs) != 1 {
+		if err != nil || len(dirs) != 0 {
 			t.Fatalf("workspace dirs=%v, error=%v", dirs, err)
-		}
-
-		if index == 0 {
-			workspaceDir = dirs[0]
-		} else if dirs[0] != workspaceDir {
-			t.Fatal("second document did not reuse the same workspace")
 		}
 	}
 
@@ -393,20 +548,12 @@ func TestBuildModuleDocsReuseAndCleanup(t *testing.T) {
 		t.Fatalf("custom template output=%q, error=%v", customDoc, err)
 	}
 
-	if err := generator.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := os.Stat(workspaceDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("workspace not removed: %v", err)
-	}
-
 	config.Mod2Doc.TemplateFile = filepath.Join(dir, "missing.gotmpl")
 	config.Mod2Doc.Output = filepath.Join(dir, "failed.md")
 	configPath := filepath.Join(dir, "failure.yaml")
 	writeBuildTestConfig(t, configPath, config)
 
-	if err := runner.runConfig(configPath, 0, false); err == nil {
+	if err := runner.runConfig(configPath, 0, false, false); err == nil {
 		t.Fatal("missing template accepted")
 	}
 
@@ -416,8 +563,10 @@ func TestBuildModuleDocsReuseAndCleanup(t *testing.T) {
 	}
 }
 
+// BenchmarkBuildModuleDocs measures repeated module documentation builds.
 func BenchmarkBuildModuleDocs(b *testing.B) {
 	dir := b.TempDir()
+
 	moduleDir, err := filepath.Abs(filepath.Join("..", "..", "modschema", "testdata", "comments"))
 	if err != nil {
 		b.Fatal(err)
@@ -426,16 +575,23 @@ func BenchmarkBuildModuleDocs(b *testing.B) {
 	config := buildcfg.Config{
 		Schema: filepath.Join(dir, "config.schema.json"),
 		Mod2Schema: &buildcfg.Mod2SchemaStage{
-			Module: moduleDir, Type: "Config", Comments: "plain",
+			Module:   moduleDir,
+			Type:     "Config",
+			Comments: "plain",
 		},
 		Mod2Doc: &buildcfg.Mod2DocStage{},
 	}
 	configPath := filepath.Join(dir, "build.yaml")
 	writeBuildTestConfig(b, configPath, config)
-	runner := &cliRunner{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
+
+	runner := &cliRunner{
+		stdin:  strings.NewReader(""),
+		stdout: io.Discard,
+		stderr: io.Discard,
+	}
 
 	for b.Loop() {
-		if err := runner.runConfig(configPath, 0, false); err != nil {
+		if err := runner.runConfig(configPath, 0, false, false); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -444,17 +600,20 @@ func BenchmarkBuildModuleDocs(b *testing.B) {
 // writeBuildTestConfig encodes typed configs as an ordinary multi-document YAML stream.
 func writeBuildTestConfig(t testing.TB, path string, configs ...buildcfg.Config) {
 	t.Helper()
-	var buffer bytes.Buffer
-	encoder := yaml.NewEncoder(&buffer)
 
-	for _, config := range configs {
-		if err := encoder.Encode(config); err != nil {
+	var buffer bytes.Buffer
+
+	for i, config := range configs {
+		data, err := yaml.Marshal(config)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
 
-	if err := encoder.Close(); err != nil {
-		t.Fatal(err)
+		if i > 0 {
+			buffer.WriteString("---\n")
+		}
+
+		buffer.Write(data)
 	}
 
 	if err := os.WriteFile(path, buffer.Bytes(), 0o600); err != nil {

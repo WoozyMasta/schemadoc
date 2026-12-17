@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package merge
 
-import (
-	"fmt"
-)
+import "fmt"
 
 // Apply executes actions over one in-memory schema root and returns merged root.
 func Apply(root any, actions []Action, options ApplyOptions) (any, error) {
@@ -15,24 +13,23 @@ func Apply(root any, actions []Action, options ApplyOptions) (any, error) {
 		return nil, fmt.Errorf("clone root: %w", err)
 	}
 
-	loader := options.Loader
-	if loader == nil {
-		loader = FileLoader{}
-	}
-
 	for index := range actions {
 		action, err := normalizeAction(index, actions[index])
 		if err != nil {
 			return nil, err
 		}
 
-		if err := applyAction(&workingRoot, action, loader); err != nil {
+		if err := applyAction(&workingRoot, action, options.Loader); err != nil {
 			return nil, err
 		}
 	}
 
 	if options.PruneUnreachableDefs {
 		if err := pruneUnreachableDefs(&workingRoot); err != nil {
+			return nil, err
+		}
+	} else if len(actions) > 0 {
+		if _, err := reachableDefinitions(workingRoot, false); err != nil {
 			return nil, err
 		}
 	}
@@ -46,43 +43,23 @@ func File(
 	actions []Action,
 	options ApplyOptions,
 ) (any, error) {
-	loader := options.Loader
-	if loader == nil {
-		loader = FileLoader{}
-	}
-
 	if sourcePath == "" {
 		return nil, ErrSourcePathRequired
 	}
 
-	root, err := loader.Load(sourcePath)
+	root, err := options.Loader.load(sourcePath)
 	if err != nil {
 		return nil, err
 	}
 
-	options.Loader = loader
 	return Apply(root, actions, options)
 }
 
-// Decode parses schema bytes by selected format.
-func Decode(content []byte, format string) (any, error) {
-	return decodeByFormat(content, format)
-}
+// load uses the filesystem when the caller provides no custom resolver.
+func (loader SourceLoader) load(path string) (any, error) {
+	if loader == nil {
+		return DecodeFile(path)
+	}
 
-// DecodeFile parses schema file by extension with JSON/YAML fallback.
-func DecodeFile(path string) (any, error) {
-	return decodeFile(path)
-}
-
-// Encode serializes schema node by selected format.
-func Encode(node any, format string) ([]byte, error) {
-	return encodeNode(node, format)
-}
-
-// FileLoader loads source schemas from filesystem.
-type FileLoader struct{}
-
-// Load reads and decodes one schema from file path.
-func (loader FileLoader) Load(path string) (any, error) {
-	return decodeFile(path)
+	return loader(path)
 }

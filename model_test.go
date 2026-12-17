@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -10,6 +10,7 @@ import (
 	"testing"
 )
 
+// TestParseDocumentPreservesJSONNumbers checks numeric precision while loading a schema.
 func TestParseDocumentPreservesJSONNumbers(t *testing.T) {
 	t.Parallel()
 
@@ -30,11 +31,13 @@ func TestParseDocumentPreservesJSONNumbers(t *testing.T) {
 		"minimum": "9007199254740993",
 		"maximum": "9007199254740994",
 	}
+
 	for key, want := range checks {
 		value, ok := object[key].(json.Number)
 		if !ok {
 			t.Fatalf("%s type = %T, want json.Number", key, object[key])
 		}
+
 		if value.String() != want {
 			t.Fatalf("%s = %q, want %q", key, value, want)
 		}
@@ -44,6 +47,7 @@ func TestParseDocumentPreservesJSONNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json.Marshal: %v", err)
 	}
+
 	for _, value := range []string{
 		"9007199254740993",
 		"9007199254740994",
@@ -58,12 +62,14 @@ func TestParseDocumentPreservesJSONNumbers(t *testing.T) {
 	}
 }
 
+// TestJSONContainsNumberIgnoresStringContent distinguishes numbers from digits inside strings.
 func TestJSONContainsNumberIgnoresStringContent(t *testing.T) {
 	t.Parallel()
 
 	if jsonContainsNumber([]byte(`{"message":"retry 3 times"}`)) {
 		t.Fatal("jsonContainsNumber reported a number inside a string")
 	}
+
 	if !jsonContainsNumber([]byte(`{"minimum":3}`)) {
 		t.Fatal("jsonContainsNumber missed a JSON number")
 	}

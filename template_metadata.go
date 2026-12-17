@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -12,22 +13,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// templateMetadataPrefix identifies the metadata header in template source.
 const templateMetadataPrefix = "schemadoc:"
 
-// templateMetadata declares output details and ordered post-processors.
-type templateMetadata struct {
-	Output      *templateOutputMetadata `yaml:"output"`
-	Postprocess []string                `yaml:"postprocess"`
-}
-
-// templateOutputMetadata contains metadata for derived output paths.
-type templateOutputMetadata struct {
-	Extension *string `yaml:"extension"`
-}
-
-// templatePostProcessor transforms rendered template output deterministically.
-type templatePostProcessor func(string) (string, error)
-
+// templatePostProcessorRegistry lists processors available to template authors.
 var templatePostProcessorRegistry = map[string]templatePostProcessor{
 	"normalize-line-endings": func(value string) (string, error) {
 		return normalizeLineEndings(value), nil
@@ -42,6 +31,24 @@ var templatePostProcessorRegistry = map[string]templatePostProcessor{
 		return ensureTrailingNewline(value), nil
 	},
 }
+
+// templateMetadata declares output details and ordered post-processors.
+type templateMetadata struct {
+	// Output overrides the derived output file settings.
+	Output *templateOutputMetadata `yaml:"output"`
+
+	// Postprocess lists transformations in execution order.
+	Postprocess []string `yaml:"postprocess"`
+}
+
+// templateOutputMetadata contains metadata for derived output paths.
+type templateOutputMetadata struct {
+	// Extension overrides the output suffix when present.
+	Extension *string `yaml:"extension"`
+}
+
+// templatePostProcessor transforms rendered template output deterministically.
+type templatePostProcessor func(string) (string, error)
 
 // parseTemplateMetadata parses metadata from the first non-output Go comment.
 func parseTemplateMetadata(source string) (templateMetadata, error) {
@@ -62,14 +69,17 @@ func parseTemplateMetadata(source string) (templateMetadata, error) {
 	var document struct {
 		SchemaDoc *templateMetadata `yaml:"schemadoc"`
 	}
+
 	decoder := yaml.NewDecoder(strings.NewReader(comment))
 	decoder.KnownFields(true)
+
 	if err := decoder.Decode(&document); err != nil {
 		return templateMetadata{}, fmt.Errorf("%w: %w", ErrParseTemplateMetadata, err)
 	}
 
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return templateMetadata{}, fmt.Errorf("%w: multiple documents", ErrParseTemplateMetadata)
 		}
@@ -97,13 +107,16 @@ func leadingTemplateComment(source string) (string, bool, error) {
 	}
 
 	const openingLength = len("{{/*")
+
 	closingOffset := strings.Index(trimmed[openingLength:], "*/")
+
 	if closingOffset < 0 {
 		return "", true, fmt.Errorf("%w: unterminated leading comment", ErrParseTemplateMetadata)
 	}
 
 	commentEnd := openingLength + closingOffset + len("*/")
 	closing := trimmed[commentEnd:]
+
 	if !validTemplateCommentClosing(closing) {
 		return "", true, fmt.Errorf("%w: invalid comment closing", ErrParseTemplateMetadata)
 	}
@@ -144,9 +157,11 @@ func validateTemplateMetadata(metadata *templateMetadata) error {
 		if name == "" {
 			return fmt.Errorf("%w: empty processor at index %d", ErrParseTemplateMetadata, index)
 		}
+
 		if _, exists := templatePostProcessorRegistry[name]; !exists {
 			return fmt.Errorf("%w %q", ErrUnknownTemplatePostProcessor, name)
 		}
+
 		if _, exists := seen[name]; exists {
 			return fmt.Errorf("%w %q", ErrDuplicateTemplatePostProcessor, name)
 		}

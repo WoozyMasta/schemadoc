@@ -120,6 +120,8 @@
         "endpoint_ports": {
           "additionalProperties": {
             "additionalProperties": {
+              "maximum": 65535,
+              "minimum": 0,
               "type": "integer"
             },
             "type": "object"
@@ -154,7 +156,7 @@
           "additionalProperties": false,
           "description": "Labels maps short numeric label IDs to values.",
           "patternProperties": {
-            "^[0-9]+$": {
+            "^-?[0-9]+$": {
               "type": "string"
             }
           },
@@ -176,6 +178,8 @@
         },
         "ports": {
           "additionalProperties": {
+            "maximum": 65535,
+            "minimum": 0,
             "type": "integer"
           },
           "description": "Ports maps external service names to exposed port.",
@@ -184,6 +188,8 @@
         },
         "timeout_by_endpoint": {
           "additionalProperties": {
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
             "type": "integer"
           },
           "description": "TimeoutByEndpoint stores timeout per endpoint name.",
@@ -226,7 +232,10 @@
           "x-order": "12"
         },
         "handshake_timeout": {
+          "default": 5000000000,
           "description": "HandshakeTimeout sets TLS handshake timeout.",
+          "maximum": 9223372036854775807,
+          "minimum": -9223372036854775808,
           "type": "integer",
           "x-order": "377"
         },
@@ -272,7 +281,10 @@
           "x-order": "999"
         },
         "retry_delay": {
+          "default": 500000000,
           "description": "Retry uses existing base retry-like duration style.",
+          "maximum": 9223372036854775807,
+          "minimum": -9223372036854775808,
           "type": "integer",
           "x-order": "17"
         },

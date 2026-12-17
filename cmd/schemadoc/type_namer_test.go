@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -10,9 +10,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg"
+	"github.com/woozymasta/schemadoc/cmd/schemadoc/internal/buildcfg"
 )
 
+// TestCLI_TypeNamer checks collision reporting and qualified definition names.
 func TestCLI_TypeNamer(t *testing.T) {
 	t.Parallel()
 
@@ -30,7 +31,9 @@ func TestCLI_TypeNamer(t *testing.T) {
 				}
 
 				args = append(args, moduleDir)
+
 				var stdout, stderr bytes.Buffer
+
 				code := run(args, &stdout, &stderr)
 
 				if mode == "full" {
@@ -42,6 +45,7 @@ func TestCLI_TypeNamer(t *testing.T) {
 						"github_com_acme_a_common_478c535a9efb9d99_Config",
 						"github_com_acme_b_common_cb563cf1708713af_Config",
 					})
+
 					continue
 				}
 
@@ -62,6 +66,7 @@ func TestCLI_TypeNamer(t *testing.T) {
 	}
 }
 
+// TestCLI_BuildTypeNamer checks naming options inherited by build stages.
 func TestCLI_BuildTypeNamer(t *testing.T) {
 	t.Parallel()
 
@@ -85,6 +90,7 @@ func TestCLI_BuildTypeNamer(t *testing.T) {
 	}
 
 	writeBuildTestConfig(t, configPath, config)
+
 	var stdout, stderr bytes.Buffer
 
 	if code := run([]string{"build", configPath}, &stdout, &stderr); code != 1 {
@@ -92,6 +98,7 @@ func TestCLI_BuildTypeNamer(t *testing.T) {
 	}
 
 	checkContainsAll(t, stderr.String(), []string{"stage mod2schema", "definition name collision"})
+
 	unchanged, err := os.ReadFile(schemaPath)
 	if err != nil || string(unchanged) != "unchanged\n" {
 		t.Fatalf("colliding build changed output: %q, error=%v", unchanged, err)
@@ -121,7 +128,7 @@ func TestCLI_BuildTypeNamer(t *testing.T) {
 	config.Mod2Schema.TypeNamer = "invalid"
 	writeBuildTestConfig(t, configPath, config)
 
-	if _, err := loadBuildConfig(configPath, 0); err == nil {
+	if _, err := loadBuildConfig(configPath, 0, false); err == nil {
 		t.Fatal("build schema accepted an invalid type_namer")
 	}
 }

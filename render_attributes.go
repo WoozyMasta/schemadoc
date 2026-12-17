@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -90,7 +90,11 @@ var internalSchemaKeywords = map[string]struct{}{
 }
 
 // schemaAttributes renders flat attribute list for one schema node.
-func schemaAttributes(node schemaValue, required *bool, disableOtherKeywords, showInternalKeywords bool) []attributeView {
+func schemaAttributes(
+	node schemaValue,
+	required *bool,
+	disableOtherKeywords, showInternalKeywords bool,
+) []attributeView {
 	out := make([]attributeView, 0, 8)
 
 	if node.Bool != nil {
@@ -99,6 +103,7 @@ func schemaAttributes(node schemaValue, required *bool, disableOtherKeywords, sh
 		}
 
 		out = append(out, attributeView{Name: "Boolean schema", Value: strconv.FormatBool(*node.Bool)})
+
 		return out
 	}
 
@@ -112,7 +117,7 @@ func schemaAttributes(node schemaValue, required *bool, disableOtherKeywords, sh
 	}
 
 	if typeText := typeString(obj["type"]); typeText != "" {
-		out = append(out, attributeView{Name: "Type", Value: fmt.Sprintf("`%s`", escapeInline(typeText))})
+		out = append(out, attributeView{Name: "Type", Value: inlineCodeValue(typeText)})
 	}
 
 	if required != nil {
@@ -124,27 +129,27 @@ func schemaAttributes(node schemaValue, required *bool, disableOtherKeywords, sh
 	}
 
 	if value := asString(obj["$dynamicRef"]); value != "" {
-		out = append(out, attributeView{Name: "Dynamic reference", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Dynamic reference", Value: inlineCodeValue(value)})
 	}
 
 	if value := asString(obj["$recursiveRef"]); value != "" {
-		out = append(out, attributeView{Name: "Recursive reference", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Recursive reference", Value: inlineCodeValue(value)})
 	}
 
 	if value := asString(obj["$anchor"]); value != "" {
-		out = append(out, attributeView{Name: "Anchor", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Anchor", Value: inlineCodeValue(value)})
 	}
 
 	if value := asString(obj["$dynamicAnchor"]); value != "" {
-		out = append(out, attributeView{Name: "Dynamic anchor", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Dynamic anchor", Value: inlineCodeValue(value)})
 	}
 
 	if value := asString(obj["$recursiveAnchor"]); value != "" {
-		out = append(out, attributeView{Name: "Recursive anchor", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Recursive anchor", Value: inlineCodeValue(value)})
 	}
 
 	if value := asString(obj["title"]); value != "" {
-		out = append(out, attributeView{Name: "Title", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Title", Value: inlineCodeValue(value)})
 	}
 
 	if value, ok := obj["default"]; ok {
@@ -164,7 +169,7 @@ func schemaAttributes(node schemaValue, required *bool, disableOtherKeywords, sh
 	}
 
 	if value := asString(obj["format"]); value != "" {
-		out = append(out, attributeView{Name: "Format", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Format", Value: inlineCodeValue(value)})
 	}
 
 	if value, ok := asBool(obj["readOnly"]); ok {
@@ -180,11 +185,11 @@ func schemaAttributes(node schemaValue, required *bool, disableOtherKeywords, sh
 	}
 
 	if value := asString(obj["contentEncoding"]); value != "" {
-		out = append(out, attributeView{Name: "Content encoding", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Content encoding", Value: inlineCodeValue(value)})
 	}
 
 	if value := asString(obj["contentMediaType"]); value != "" {
-		out = append(out, attributeView{Name: "Content media type", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Content media type", Value: inlineCodeValue(value)})
 	}
 
 	if value, ok := obj["contentSchema"]; ok {
@@ -260,7 +265,7 @@ func schemaAttributes(node schemaValue, required *bool, disableOtherKeywords, sh
 	}
 
 	if value := asString(obj["$comment"]); value != "" {
-		out = append(out, attributeView{Name: "Comment", Value: fmt.Sprintf("`%s`", escapeInline(value))})
+		out = append(out, attributeView{Name: "Comment", Value: inlineCodeValue(value)})
 	}
 
 	if !disableOtherKeywords {
@@ -287,67 +292,81 @@ func appendSchemaLikeAttributes(out []attributeView, name string, value any) []a
 	switch typed := value.(type) {
 	case bool:
 		appendNamed("", "boolean schema="+strconv.FormatBool(typed))
+
 		return out
+
 	case map[string]any:
 		appended := false
 
 		if ref := asString(typed["$ref"]); ref != "" {
 			appendNamed("reference", formatReferenceValue(ref))
+
 			appended = true
 		}
 
 		if ref := asString(typed["$dynamicRef"]); ref != "" {
-			appendNamed("dynamic reference", fmt.Sprintf("`%s`", escapeInline(ref)))
+			appendNamed("dynamic reference", inlineCodeValue(ref))
+
 			appended = true
 		}
 
 		if ref := asString(typed["$recursiveRef"]); ref != "" {
-			appendNamed("recursive reference", fmt.Sprintf("`%s`", escapeInline(ref)))
+			appendNamed("recursive reference", inlineCodeValue(ref))
+
 			appended = true
 		}
 
 		if typedType := typeString(typed["type"]); typedType != "" {
-			appendNamed("type", fmt.Sprintf("`%s`", escapeInline(typedType)))
+			appendNamed("type", inlineCodeValue(typedType))
+
 			appended = true
 		}
 
 		if value, ok := typed["default"]; ok {
 			appendNamed("default", formatAnnotationValue(value))
+
 			appended = true
 		}
 
 		if value, ok := typed["const"]; ok {
 			appendNamed("const", formatAnnotationValue(value))
+
 			appended = true
 		}
 
 		if enum := asSlice(typed["enum"]); len(enum) > 0 {
 			appendNamed("enum", formatAnnotationValueList(enum, "value"))
+
 			appended = true
 		}
 
 		if examples := asSlice(typed["examples"]); len(examples) > 0 {
 			appendNamed("examples", formatAnnotationValueList(examples, "example"))
+
 			appended = true
 		}
 
 		if format := asString(typed["format"]); format != "" {
-			appendNamed("format", fmt.Sprintf("`%s`", escapeInline(format)))
+			appendNamed("format", inlineCodeValue(format))
+
 			appended = true
 		}
 
 		if constraints := constraintList(typed); len(constraints) > 0 {
 			appendNamed("constraints", strings.Join(constraints, "; "))
+
 			appended = true
 		}
 
 		if composition := compositionSummary(typed); composition != "" {
 			appendNamed("composition", composition)
+
 			appended = true
 		}
 
 		if conditional := conditionalSummary(typed); conditional != "" {
 			appendNamed("conditional", conditional)
+
 			appended = true
 		}
 
@@ -356,11 +375,15 @@ func appendSchemaLikeAttributes(out []attributeView, name string, value any) []a
 		}
 
 		return out
+
 	case []any:
 		appendNamed("", summarizeSchemaList(typed))
+
 		return out
+
 	default:
 		appendNamed("", inlineCodeValue(typed))
+
 		return out
 	}
 }
@@ -374,14 +397,14 @@ func formatReferenceValue(ref string) string {
 
 	defName := rootDefinitionName(normalized)
 	if defName == "" {
-		return fmt.Sprintf("`%s`", escapeInline(normalized))
+		return inlineCodeValue(normalized)
 	}
 
 	return fmt.Sprintf(
-		"[`%s`](#%s) (`%s`)",
-		escapeInline(defName),
+		"[%s](#%s) (%s)",
+		inlineCodeValue(defName),
 		markdownHeadingAnchor(defName),
-		escapeInline(normalized),
+		inlineCodeValue(normalized),
 	)
 }
 
@@ -390,6 +413,7 @@ func summarizeSchemaLike(value any) string {
 	switch typed := value.(type) {
 	case bool:
 		return "boolean schema=" + strconv.FormatBool(typed)
+
 	case map[string]any:
 		parts := make([]string, 0, 5)
 
@@ -446,8 +470,10 @@ func summarizeSchemaLike(value any) string {
 		}
 
 		return strings.Join(parts, "; ")
+
 	case []any:
 		return summarizeSchemaList(typed)
+
 	default:
 		return inlineCodeValue(typed)
 	}
@@ -460,6 +486,7 @@ func summarizeSchemaList(items []any) string {
 	}
 
 	const previewLimit = 3
+
 	preview := min(len(items), previewLimit)
 
 	parts := make([]string, 0, preview+1)
@@ -477,12 +504,13 @@ func summarizeSchemaList(items []any) string {
 // compositionSummary renders one-line summary for allOf/anyOf/oneOf combinations.
 func compositionSummary(node map[string]any) string {
 	var items []string
+
 	if oneOf := asSlice(node["oneOf"]); len(oneOf) > 0 {
-		items = append(items, "oneOf="+strconv.Itoa(len(oneOf)))
+		items = append(items, alternativeSummary("oneOf", "Exactly one required", oneOf))
 	}
 
 	if anyOf := asSlice(node["anyOf"]); len(anyOf) > 0 {
-		items = append(items, "anyOf="+strconv.Itoa(len(anyOf)))
+		items = append(items, alternativeSummary("anyOf", "At least one required", anyOf))
 	}
 
 	if allOf := asSlice(node["allOf"]); len(allOf) > 0 {
@@ -495,6 +523,7 @@ func compositionSummary(node map[string]any) string {
 // conditionalSummary renders one-line summary for if/then/else usage.
 func conditionalSummary(node map[string]any) string {
 	var items []string
+
 	if _, ok := node["if"]; ok {
 		items = append(items, "if")
 	}
@@ -531,6 +560,7 @@ func constraintList(node map[string]any) []string {
 	}
 
 	var out []string
+
 	for _, key := range keys {
 		value, ok := node[key]
 		if !ok {
@@ -540,6 +570,7 @@ func constraintList(node map[string]any) []string {
 		if out == nil {
 			out = make([]string, 0, len(keys))
 		}
+
 		out = append(out, inlineCodeValue(key+"="+inlineValueText(value)))
 	}
 
@@ -553,6 +584,7 @@ func otherKeywordList(node map[string]any, showInternalKeywords bool) []string {
 	}
 
 	out := make([]string, 0)
+
 	for _, key := range sortedKeys(node) {
 		if _, ok := knownSchemaKeywords[key]; ok {
 			continue
@@ -579,6 +611,7 @@ func typeString(value any) string {
 	switch typed := value.(type) {
 	case string:
 		return typed
+
 	default:
 		return mustJSONInline(typed)
 	}
@@ -608,9 +641,11 @@ func formatAnnotationValue(value any) string {
 func formatAnnotationValueList(values []any, structuredLabel string) string {
 	parts := make([]string, 0, len(values))
 	structured := 0
+
 	for _, item := range values {
 		if isScalarAnnotationValue(item) {
 			parts = append(parts, inlineCodeValue(item))
+
 			continue
 		}
 
@@ -622,6 +657,7 @@ func formatAnnotationValueList(values []any, structuredLabel string) string {
 		if structured != 1 {
 			label += "s"
 		}
+
 		parts = append(parts, strconv.Itoa(structured)+" structured "+label)
 	}
 
@@ -633,8 +669,10 @@ func summarizeAnnotationValue(value any) string {
 	switch value.(type) {
 	case map[string]any:
 		return "structured object"
+
 	case []any:
 		return "structured array"
+
 	default:
 		return "structured value"
 	}
@@ -651,7 +689,7 @@ func annotationValueText(value any) string {
 
 // inlineCodeValue renders value as inline code token.
 func inlineCodeValue(value any) string {
-	return fmt.Sprintf("`%s`", escapeInline(inlineValueText(value)))
+	return "`" + escapeInline(inlineValueText(value)) + "`"
 }
 
 // inlineValueText renders value text without JSON quotes for strings.
@@ -661,4 +699,43 @@ func inlineValueText(value any) string {
 	}
 
 	return mustJSONInline(value)
+}
+
+// alternativeSummary expands pure presence groups without obscuring additional constraints.
+func alternativeSummary(keyword, label string, branches []any) string {
+	groups := make([]string, 0, len(branches))
+	for _, branch := range branches {
+		obj, _ := branch.(map[string]any)
+		required := asStringSlice(obj["required"])
+
+		if len(required) == 0 || len(otherKeywordListForGroup(obj)) > 0 {
+			return keyword + "=" + strconv.Itoa(len(branches))
+		}
+
+		var names []string
+
+		for _, key := range required {
+			names = append(names, inlineCodeValue(key))
+		}
+
+		groups = append(groups, strings.Join(names, " and "))
+	}
+
+	return label + ": " + strings.Join(groups, ", ")
+}
+
+// otherKeywordListForGroup excludes annotations that do not restrict an alternative.
+func otherKeywordListForGroup(obj map[string]any) []string {
+	var out []string
+
+	for k := range obj {
+		switch k {
+		case "title", "description", "required":
+
+		default:
+			out = append(out, k)
+		}
+	}
+
+	return out
 }

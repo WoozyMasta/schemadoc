@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -11,6 +11,7 @@ import (
 	"testing"
 )
 
+// TestParseTemplateMetadataAbsent checks behavior for plain templates.
 func TestParseTemplateMetadataAbsent(t *testing.T) {
 	t.Parallel()
 
@@ -18,11 +19,13 @@ func TestParseTemplateMetadataAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseTemplateMetadata: %v", err)
 	}
+
 	if !reflect.DeepEqual(metadata, templateMetadata{}) {
 		t.Fatalf("metadata = %#v, want empty metadata", metadata)
 	}
 }
 
+// TestParseTemplateMetadataValid checks extraction of output settings and processors.
 func TestParseTemplateMetadataValid(t *testing.T) {
 	t.Parallel()
 
@@ -41,16 +44,19 @@ custom`
 		t.Fatalf("parseTemplateMetadata: %v", err)
 	}
 
-	if metadata.Output == nil || metadata.Output.Extension == nil ||
+	if metadata.Output == nil ||
+		metadata.Output.Extension == nil ||
 		*metadata.Output.Extension != ".custom" {
 		t.Fatalf("unexpected output metadata: %#v", metadata.Output)
 	}
+
 	wantProcessors := []string{"normalize-line-endings", "trailing-newline"}
 	if !reflect.DeepEqual(metadata.Postprocess, wantProcessors) {
 		t.Fatalf("processors = %v, want %v", metadata.Postprocess, wantProcessors)
 	}
 }
 
+// TestParseTemplateMetadataEmptyProcessorList distinguishes an empty pipeline from omitted metadata.
 func TestParseTemplateMetadataEmptyProcessorList(t *testing.T) {
 	t.Parallel()
 
@@ -61,11 +67,13 @@ schemadoc:
 	if err != nil {
 		t.Fatalf("parseTemplateMetadata: %v", err)
 	}
+
 	if metadata.Postprocess == nil || len(metadata.Postprocess) != 0 {
 		t.Fatalf("postprocess = %#v, want explicit empty list", metadata.Postprocess)
 	}
 }
 
+// TestParseTemplateMetadataRejectsInvalidInput rejects malformed or unsupported metadata.
 func TestParseTemplateMetadataRejectsInvalidInput(t *testing.T) {
 	t.Parallel()
 
@@ -129,6 +137,7 @@ schemadoc:
 	}
 }
 
+// TestTemplateExtensionUsesPortableGrammar rejects unsafe output filename extensions.
 func TestTemplateExtensionUsesPortableGrammar(t *testing.T) {
 	t.Parallel()
 
@@ -136,25 +145,69 @@ func TestTemplateExtensionUsesPortableGrammar(t *testing.T) {
 		extension string
 		valid     bool
 	}{
-		{extension: ".md", valid: true},
-		{extension: ".html", valid: true},
-		{extension: ".1", valid: true},
-		{extension: ".tar.md", valid: true},
-		{extension: ".", valid: false},
-		{extension: "..", valid: false},
-		{extension: "md", valid: false},
-		{extension: ".man page", valid: false},
-		{extension: ".md:backup", valid: false},
-		{extension: ".md*", valid: false},
-		{extension: ".md?", valid: false},
-		{extension: ".md\"", valid: false},
-		{extension: ".md|", valid: false},
-		{extension: ".md/extra", valid: false},
-		{extension: ".мд", valid: false},
+		{
+			extension: ".md",
+			valid:     true,
+		},
+		{
+			extension: ".html",
+			valid:     true,
+		},
+		{
+			extension: ".1",
+			valid:     true,
+		},
+		{
+			extension: ".tar.md",
+			valid:     true,
+		},
+		{
+			extension: ".",
+			valid:     false,
+		},
+		{
+			extension: "..",
+			valid:     false,
+		},
+		{
+			extension: "md",
+			valid:     false,
+		},
+		{
+			extension: ".man page",
+			valid:     false,
+		},
+		{
+			extension: ".md:backup",
+			valid:     false,
+		},
+		{
+			extension: ".md*",
+			valid:     false,
+		},
+		{
+			extension: ".md?",
+			valid:     false,
+		},
+		{
+			extension: ".md\"",
+			valid:     false,
+		},
+		{
+			extension: ".md|",
+			valid:     false,
+		},
+		{
+			extension: ".md/extra",
+			valid:     false,
+		},
+		{
+			extension: ".мд",
+			valid:     false,
+		},
 	}
 
 	for _, test := range tests {
-		test := test
 		t.Run(test.extension, func(t *testing.T) {
 			t.Parallel()
 
@@ -165,6 +218,7 @@ func TestTemplateExtensionUsesPortableGrammar(t *testing.T) {
 	}
 }
 
+// TestTemplatePostProcessorOrdering checks that processors run in declaration order.
 func TestTemplatePostProcessorOrdering(t *testing.T) {
 	t.Parallel()
 
@@ -174,6 +228,7 @@ func TestTemplatePostProcessorOrdering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("applyTemplatePostProcessors first: %v", err)
 	}
+
 	second, err := applyTemplatePostProcessors("value\n\n", templateMetadata{
 		Postprocess: []string{"normalize-markdown-spacing", "trailing-newline"},
 	})
@@ -186,30 +241,36 @@ func TestTemplatePostProcessorOrdering(t *testing.T) {
 	}
 }
 
+// TestTemplatePostProcessorsAreDeterministicAndIdempotent checks stability across repeated formatting passes.
 func TestTemplatePostProcessorsAreDeterministicAndIdempotent(t *testing.T) {
 	t.Parallel()
 
-	metadata := templateMetadata{Postprocess: []string{
-		"normalize-line-endings",
-		"normalize-markdown-spacing",
-		"trim-trailing-whitespace",
-		"trailing-newline",
-	}}
+	metadata := templateMetadata{
+		Postprocess: []string{
+			"normalize-line-endings",
+			"normalize-markdown-spacing",
+			"trim-trailing-whitespace",
+			"trailing-newline",
+		},
+	}
 	input := "one\r\n\r\n\r\ntwo\t\r\n"
 
 	first, err := applyTemplatePostProcessors(input, metadata)
 	if err != nil {
 		t.Fatalf("applyTemplatePostProcessors: %v", err)
 	}
+
 	second, err := applyTemplatePostProcessors(first, metadata)
 	if err != nil {
 		t.Fatalf("applyTemplatePostProcessors second pass: %v", err)
 	}
+
 	if first != second {
 		t.Fatalf("processors are not idempotent: first %q, second %q", first, second)
 	}
 }
 
+// TestBuiltinTemplatesDeclareMetadata checks output metadata on bundled templates.
 func TestBuiltinTemplatesDeclareMetadata(t *testing.T) {
 	t.Parallel()
 
@@ -219,7 +280,6 @@ func TestBuiltinTemplatesDeclareMetadata(t *testing.T) {
 		"html":  ".html",
 	}
 	for name, wantExtension := range wantExtensions {
-		name, wantExtension := name, wantExtension
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -227,14 +287,18 @@ func TestBuiltinTemplatesDeclareMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BuiltinTemplate: %v", err)
 			}
+
 			metadata, err := parseTemplateMetadata(source)
 			if err != nil {
 				t.Fatalf("parseTemplateMetadata: %v", err)
 			}
-			if metadata.Output == nil || metadata.Output.Extension == nil ||
+
+			if metadata.Output == nil ||
+				metadata.Output.Extension == nil ||
 				*metadata.Output.Extension != wantExtension {
 				t.Fatalf("extension = %#v, want %q", metadata.Output, wantExtension)
 			}
+
 			if len(metadata.Postprocess) == 0 {
 				t.Fatal("builtin template declares no post-processors")
 			}
@@ -242,10 +306,12 @@ func TestBuiltinTemplatesDeclareMetadata(t *testing.T) {
 	}
 }
 
+// TestRenderCustomTemplateWithoutMetadataPreservesOutput preserves whitespace in unannotated templates.
 func TestRenderCustomTemplateWithoutMetadataPreservesOutput(t *testing.T) {
 	t.Parallel()
 
 	schema := minimalSchemaBytes(t, map[string]any{"type": "string"})
+
 	got, err := Render(schema, Options{TemplateText: "MAN\n\n\nEND"})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
@@ -254,15 +320,18 @@ func TestRenderCustomTemplateWithoutMetadataPreservesOutput(t *testing.T) {
 	if got != "MAN\n\n\nEND" {
 		t.Fatalf("custom output = %q", got)
 	}
+
 	if strings.Contains(got, "\n\nEND") == false {
 		t.Fatalf("custom output lost deliberate blank lines: %q", got)
 	}
 }
 
+// TestRenderCustomTemplateUsesAutoGeneratedNote checks access to the generated file notice.
 func TestRenderCustomTemplateUsesAutoGeneratedNote(t *testing.T) {
 	t.Parallel()
 
 	schema := minimalSchemaBytes(t, map[string]any{"type": "string"})
+
 	got, err := Render(schema, Options{
 		TemplateText:      "<!-- {{ .AutoGeneratedNote }} -->",
 		AutoGeneratedNote: "Generated by test-tool.",
@@ -276,10 +345,12 @@ func TestRenderCustomTemplateUsesAutoGeneratedNote(t *testing.T) {
 	}
 }
 
+// TestRenderTemplateMetadataTrimMarkerDoesNotEmitNewline checks whitespace trimming after the metadata header.
 func TestRenderTemplateMetadataTrimMarkerDoesNotEmitNewline(t *testing.T) {
 	t.Parallel()
 
 	schema := minimalSchemaBytes(t, map[string]any{"type": "string"})
+
 	got, err := Render(schema, Options{TemplateText: `{{/*
 schemadoc:
   postprocess: []

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 //go:build unix
 
@@ -13,7 +13,7 @@ import (
 	"syscall"
 )
 
-// runProcessTree cancels the command's own process group, including go run helpers.
+// runProcessTree cancels the command's own process group, including toolchain children.
 // Target code can escape a process group; this is lifecycle control, not a sandbox.
 func runProcessTree(command *exec.Cmd) error {
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

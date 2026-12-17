@@ -28,7 +28,7 @@ $defs:
       mod2schema:
         $ref: '#/$defs/Mod2SchemaStage'
         description: |-
-          Mod2Schema reflects one Go type into JSON Schema and writes result to `schema`.
+          Mod2Schema generates JSON Schema from a Go type and writes it to `schema`.
           When declared, this stage always runs first. Use it when schema must be generated from source code before merge/export stages.
         x-order: "10"
       mod2yaml:
@@ -269,7 +269,7 @@ $defs:
     properties:
       comments:
         default: raw
-        description: Comments selects Go comment normalization independently of mod2schema.comments. Empty means raw; source and other reflection settings come from mod2schema.
+        description: Comments selects Go comment normalization independently of mod2schema.comments. Empty means raw; source and other source analysis settings come from mod2schema.
         enum:
           - raw
           - plain
@@ -399,16 +399,17 @@ $defs:
           - plain
         type: string
         x-order: "7"
+      examples:
+        description: Examples points to a JSON or YAML mapping from Definition.property to a single sample value.
+        examples:
+          - examples.yaml
+        minLength: 1
+        type: string
+        x-order: "10"
       json:
         $ref: '#/$defs/JSONOutputOptions'
         description: JSON configures formatting of generated schema file.
         x-order: "6"
-      jsonschema_version:
-        description: JSONSchemaVersion overrides the pinned github.com/invopop/jsonschema helper version. The sibling mod2doc stage inherits this version and all source/reflection settings.
-        examples:
-          - v0.14.0
-        type: string
-        x-order: "8"
       key_namer:
         default: none
         description: KeyNamer controls fallback field-name strategy when struct field has no explicit `json` tag.
@@ -422,7 +423,7 @@ $defs:
       module:
         default: .
         description: |-
-          Module selects reflection source.
+          Module selects a Go module.
           Local mode: existing directory on disk with go.mod. Remote mode: module path with explicit version suffix (`@vX.Y.Z` or `@latest`).
         examples:
           - ../project
@@ -444,8 +445,17 @@ $defs:
         format: uri
         type: string
         x-order: "5"
+      tags:
+        default: compact
+        description: Tags selects the schema tag syntax inherited by mod2doc.
+        enum:
+          - compact
+          - separate
+          - description
+        type: string
+        x-order: "8"
       type:
-        description: Type is root Go type name to reflect into schema.
+        description: Type names the root Go type.
         examples:
           - Config
           - RuntimeOptions
@@ -491,6 +501,13 @@ $defs:
           - schema2yaml -> `<schema-base>.yaml`
         type: string
         x-order: "1"
+      source_raw_path:
+        description: SourceRawPath sets the schema URL in the YAML language server comment. Without it, schema2yaml infers the location and mod2yaml omits the comment.
+        examples:
+          - https://example.com/schema.json
+        format: uri
+        type: string
+        x-order: "4"
       yaml:
         $ref: '#/$defs/YAMLOutputOptions'
         description: YAML configures output formatting/comments for schema2yaml.
@@ -655,6 +672,13 @@ $defs:
           - schema2yaml -> `<schema-base>.yaml`
         type: string
         x-order: "1"
+      source_raw_path:
+        description: SourceRawPath sets the schema URL in the YAML language server comment. Without it, schema2yaml infers the location and mod2yaml omits the comment.
+        examples:
+          - https://example.com/schema.json
+        format: uri
+        type: string
+        x-order: "4"
       yaml:
         $ref: '#/$defs/YAMLOutputOptions'
         description: YAML configures output formatting/comments for schema2yaml.
@@ -697,8 +721,7 @@ $defs:
         type: string
         x-order: "5"
       spacing:
-        default: compact
-        description: Spacing selects compact or paragraph-preserving annotation comments.
+        description: Spacing defaults to full for mod2yaml and compact for schema2yaml.
         enum:
           - compact
           - full
@@ -716,7 +739,7 @@ $defs:
     properties:
       comments:
         $ref: '#/$defs/YAMLCommentOptions'
-        description: Comments configures schema-driven comments above YAML keys.
+        description: Comments configures annotations above YAML keys. Use false to disable all annotations.
         x-order: "2"
       indent:
         default: 2

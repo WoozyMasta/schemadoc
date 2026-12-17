@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package merge
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
+
+	"github.com/woozymasta/schemadoc/internal/pointer"
 )
 
 // pruneUnreachableDefs removes entries in $defs not reachable by refs.
@@ -18,7 +21,9 @@ func pruneUnreachableDefs(root *any) error {
 
 	defsNode, exists := rootObject["$defs"]
 	if !exists {
-		return nil
+		_, err := reachableDefinitions(rootObject, false)
+
+		return err
 	}
 
 	defsObject, ok := defsNode.(map[string]any)
@@ -26,9 +31,13 @@ func pruneUnreachableDefs(root *any) error {
 		return fmt.Errorf("prune defs: $defs: %w, got %T", ErrExpectedObject, defsNode)
 	}
 
-	reachable := collectReachableDefs(rootObject, defsObject)
+	reachable, err := reachableDefinitions(rootObject, true)
+	if err != nil || reachable == nil {
+		return err
+	}
+
 	for name := range defsObject {
-		if _, keep := reachable[name]; keep {
+		if reachable[name] {
 			continue
 		}
 
@@ -38,82 +47,126 @@ func pruneUnreachableDefs(root *any) error {
 	return nil
 }
 
-// collectReachableDefs computes transitive closure for local #/$defs refs.
-func collectReachableDefs(root, defs map[string]any) map[string]struct{} {
-	reachable := make(map[string]struct{}, len(defs))
-	pending := make([]string, 0, len(defs))
+// reachableDefinitions follows local pointer targets even outside known schema keywords.
+// A nil set means pruning would require resolving another resource.
+func reachableDefinitions(root any, prune bool) (map[string]bool, error) {
+	object, _ := root.(map[string]any)
+	id, _ := object["$id"].(string)
 
-	collectRefs(root, true, func(defName string) {
-		if _, known := reachable[defName]; known {
-			return
+	base, err := url.Parse(id)
+	if err != nil {
+		return nil, fmt.Errorf("invalid schema ID: %w", err)
+	}
+
+	base.Fragment, base.RawFragment = "", ""
+	keep := make(map[string]bool)
+	seen := map[string]bool{"": true}
+
+	var pending []map[string]any
+
+	opaque := false
+	onResource := func() { opaque = true }
+
+	visit := func(node map[string]any, key string) error {
+		ref := node[key].(string)
+
+		path, local, err := localSchemaPath(base, ref)
+		if err != nil {
+			return err
 		}
 
-		reachable[defName] = struct{}{}
-		pending = append(pending, defName)
-	})
+		if !local || path == "/$defs" {
+			opaque = true
+
+			return nil
+		}
+
+		if seen[path] {
+			return nil
+		}
+
+		seen[path] = true
+
+		target, err := nodeAtPointer(root, path)
+		if err != nil {
+			return fmt.Errorf("unresolved reference %q: %w", ref, err)
+		}
+
+		switch value := target.(type) {
+		case bool:
+			// Boolean schemas have no outgoing references.
+
+		case map[string]any:
+			pending = append(pending, value)
+
+		default:
+			return fmt.Errorf("reference %q targets %T, expected a schema", ref, target)
+		}
+
+		if prune && strings.HasPrefix(path, "/$defs/") {
+			parts, err := pointer.Tokens(path)
+			if err != nil {
+				return err
+			}
+
+			// Keeping a subpath retains its entire definition, including sibling links.
+			if !keep[parts[1]] && len(parts) > 2 {
+				defs, _ := object["$defs"].(map[string]any)
+				if owner, ok := defs[parts[1]].(map[string]any); ok {
+					pending = append(pending, owner)
+				}
+			}
+
+			keep[parts[1]] = true
+		}
+
+		return nil
+	}
+
+	if err := pointer.WalkResource(root, prune, visit, onResource); err != nil {
+		return nil, err
+	}
 
 	for len(pending) > 0 {
-		currentName := pending[0]
+		current := pending[0]
 		pending = pending[1:]
 
-		currentDef, exists := defs[currentName]
-		if !exists {
+		if id, _ := current["$id"].(string); id != "" {
+			opaque = true
+
 			continue
 		}
 
-		collectRefs(currentDef, false, func(defName string) {
-			if _, known := reachable[defName]; known {
-				return
-			}
-
-			reachable[defName] = struct{}{}
-			pending = append(pending, defName)
-		})
+		if err := pointer.WalkResource(current, false, visit, onResource); err != nil {
+			return nil, err
+		}
 	}
 
-	return reachable
+	if opaque {
+		return nil, nil
+	}
+
+	return keep, nil
 }
 
-// collectRefs walks node tree and emits local defs ref names.
-func collectRefs(node any, skipDefsBranch bool, emit func(defName string)) {
-	switch typed := node.(type) {
-	case map[string]any:
-		if refValue, ok := typed["$ref"].(string); ok {
-			if defName, resolved := localRefDefName(refValue); resolved {
-				emit(defName)
-			}
+// localSchemaPath resolves the URI before decoding its JSON Pointer fragment.
+func localSchemaPath(base *url.URL, ref string) (string, bool, error) {
+	resource, fragment, _ := strings.Cut(ref, "#")
+	if resource != "" {
+		target, err := base.Parse(resource)
+		if err != nil {
+			return "", false, fmt.Errorf("invalid reference %q: %w", ref, err)
 		}
 
-		for key, value := range typed {
-			if skipDefsBranch && key == "$defs" {
-				continue
-			}
-
-			collectRefs(value, false, emit)
-		}
-	case []any:
-		for _, item := range typed {
-			collectRefs(item, false, emit)
+		if target.String() != base.String() {
+			return "", false, nil
 		}
 	}
-}
 
-// localRefDefName extracts defs entry name from local $ref pointer.
-func localRefDefName(refValue string) (string, bool) {
-	if !strings.HasPrefix(refValue, "#/$defs/") {
-		return "", false
+	path, err := url.PathUnescape(fragment)
+	if err != nil {
+		return "", false, fmt.Errorf("invalid reference %q: %w", ref, err)
 	}
 
-	tail := strings.TrimPrefix(refValue, "#/$defs/")
-	if tail == "" {
-		return "", false
-	}
-
-	parts := strings.SplitN(tail, "/", 2)
-	name := strings.TrimSpace(parts[0])
-	if name == "" {
-		return "", false
-	}
-
-	return name, true
+	return path, path == "" || strings.HasPrefix(path, "/"), nil
 }

@@ -145,7 +145,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unresolved_reference",
+      "code": "unresolved_reference",
       "path": "#/$ref"
     }
   },
@@ -156,7 +156,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unresolved_reference",
+      "code": "unresolved_reference",
       "path": "#/$ref"
     }
   },
@@ -167,7 +167,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unresolved_reference",
+      "code": "unresolved_reference",
       "path": "#/$ref"
     }
   },
@@ -178,7 +178,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsupported_external_reference",
+      "code": "unsupported_external_reference",
       "path": "#/$ref"
     }
   },
@@ -189,7 +189,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsatisfiable_schema"
+      "code": "unsatisfiable"
     }
   },
   {
@@ -199,7 +199,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "reference_cycle"
+      "code": "reference_recursion"
     }
   },
   {
@@ -209,7 +209,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsatisfiable_schema"
+      "code": "unsatisfiable"
     }
   },
   {
@@ -219,7 +219,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsatisfiable_schema",
+      "code": "unsatisfiable",
       "path": "#/minItems"
     }
   },
@@ -230,7 +230,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsupported_materialization",
+      "code": "unsupported_materialization",
       "path": "#/pattern"
     }
   },
@@ -241,7 +241,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsatisfiable_schema"
+      "code": "unsatisfiable"
     }
   },
   {
@@ -251,7 +251,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsatisfiable_schema"
+      "code": "unsatisfiable"
     }
   },
   {
@@ -261,7 +261,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsatisfiable_schema"
+      "code": "unsatisfiable"
     }
   },
   {
@@ -271,7 +271,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsatisfiable_schema"
+      "code": "unsatisfiable"
     }
   },
   {
@@ -281,7 +281,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsatisfiable_schema"
+      "code": "unsatisfiable"
     }
   },
   {
@@ -291,7 +291,7 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsatisfiable_schema"
+      "code": "unsatisfiable"
     }
   },
   {
@@ -301,7 +301,6 @@
     "dialect": "2020-12",
     "status": "characterization",
     "error": {
-      "category": "unsupported_materialization",
       "code": "unsupported_materialization",
       "path": "#/anyOf"
     }
@@ -458,7 +457,6 @@
     "status": "characterization",
     "description": "16. Required property not declared in `properties`",
     "error": {
-      "category": "unsatisfiable_schema",
       "code": "unsatisfiable"
     }
   },

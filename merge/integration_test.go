@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package merge
 
@@ -9,6 +9,7 @@ import (
 	"testing"
 )
 
+// TestApply_WithGeneratedImportsAndPatch combines definition imports with a targeted replacement.
 func TestApply_WithGeneratedImportsAndPatch(t *testing.T) {
 	t.Parallel()
 
@@ -46,7 +47,7 @@ func TestApply_WithGeneratedImportsAndPatch(t *testing.T) {
 			},
 			Conflict: ImportConflictReplace,
 		},
-	}, FileLoader{})
+	}, nil)
 	if err != nil {
 		t.Fatalf("PlanImports(): %v", err)
 	}

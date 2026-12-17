@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -13,15 +13,16 @@ import (
 	"unicode"
 )
 
-type parsedTemplate struct {
-	template *template.Template
-	metadata templateMetadata
-}
-
 var builtinParsedTemplateCache sync.Map // map[string]parsedTemplate
 
+// parsedTemplate pairs an executable template with its output metadata.
+type parsedTemplate struct {
+	template *template.Template // compiled rendering instructions
+	metadata templateMetadata   // output options parsed from the leading comment
+}
+
 // resolveTemplate resolves either custom or built-in template text into a parsed template.
-func resolveTemplate(opt Options) (*template.Template, templateMetadata, error) {
+func resolveTemplate(opt *Options) (*template.Template, templateMetadata, error) {
 	templateText := strings.TrimSpace(opt.TemplateText)
 	if templateText != "" {
 		metadata, err := parseTemplateMetadata(templateText)
@@ -61,13 +62,14 @@ func resolveTemplate(opt Options) (*template.Template, templateMetadata, error) 
 
 	parsed, err := template.New(templateName).Funcs(templateFuncs()).Parse(templateText)
 	if err != nil {
-		return nil, templateMetadata{}, fmt.Errorf("%w %q: %w", ErrParseBuiltinTemplate, templateName, err)
+		return nil, templateMetadata{}, fmt.Errorf("parse built-in template %q: %w", templateName, err)
 	}
 
 	builtinParsedTemplateCache.Store(templateName, parsedTemplate{
 		template: parsed,
 		metadata: metadata,
 	})
+
 	return parsed, metadata, nil
 }
 
@@ -138,9 +140,11 @@ func renderContentsHTML(contents []tocEntry, exampleFormat, exampleDocument stri
 	}
 
 	var out strings.Builder
+
 	out.WriteString("<ul>\n")
 
 	currentDepth := 0
+
 	for index, item := range entries {
 		depth := item.Depth
 		switch {
@@ -167,12 +171,14 @@ func renderContentsHTML(contents []tocEntry, exampleFormat, exampleDocument stri
 		out.WriteString("\">")
 		out.WriteString(html.EscapeString(item.Name))
 		out.WriteString("</a>")
+
 		currentDepth = depth
 	}
 
 	for level := currentDepth; level > 0; level-- {
 		out.WriteString("</li>\n</ul>\n")
 	}
+
 	out.WriteString("</li>\n</ul>")
 
 	return out.String()
@@ -204,11 +210,13 @@ func renderAttrItemMarkdown(attr attributeView, marker string) string {
 func renderInlineMarkdownHTML(value any) string {
 	text := fmt.Sprint(value)
 	text = normalizeLineEndings(text)
+
 	if text == "" {
 		return ""
 	}
 
 	var out strings.Builder
+
 	out.Grow(len(text) + 16)
 
 	for index := 0; index < len(text); {
@@ -216,21 +224,28 @@ func renderInlineMarkdownHTML(value any) string {
 			end := strings.IndexByte(text[index+1:], '`')
 			if end >= 0 {
 				code := text[index+1 : index+1+end]
+
 				out.WriteString("<code>")
 				out.WriteString(strings.ReplaceAll(html.EscapeString(code), "\n", "<br>"))
 				out.WriteString("</code>")
+
 				index += end + 2
+
 				continue
 			}
 
 			out.WriteString(html.EscapeString(text[index : index+1]))
+
 			index++
+
 			continue
 		}
 
 		if text[index] == '\n' {
 			out.WriteString("<br>")
+
 			index++
+
 			continue
 		}
 
@@ -242,12 +257,16 @@ func renderInlineMarkdownHTML(value any) string {
 				out.WriteString("\">")
 				out.WriteString(renderInlineMarkdownHTML(linkText))
 				out.WriteString("</a>")
+
 				index += consumed
+
 				continue
 			}
 
 			out.WriteString(html.EscapeString(text[index : index+1]))
+
 			index++
+
 			continue
 		}
 
@@ -255,6 +274,7 @@ func renderInlineMarkdownHTML(value any) string {
 		for index < len(text) && text[index] != '`' && text[index] != '\n' && text[index] != '[' {
 			index++
 		}
+
 		out.WriteString(html.EscapeString(text[start:index]))
 	}
 
@@ -280,9 +300,11 @@ func extractSingleCodeSpan(value string) (string, bool) {
 	if len(value) < 2 {
 		return "", false
 	}
+
 	if value[0] != '`' || value[len(value)-1] != '`' {
 		return "", false
 	}
+
 	if strings.Count(value, "`") != 2 {
 		return "", false
 	}
@@ -324,6 +346,7 @@ func renderMarkdownBlockHTML(value any) string {
 		}
 
 		var builder strings.Builder
+
 		builder.Grow(32 + len(listItems)*32)
 		builder.WriteString("<")
 		builder.WriteString(tag)
@@ -338,6 +361,7 @@ func renderMarkdownBlockHTML(value any) string {
 		builder.WriteString("</")
 		builder.WriteString(tag)
 		builder.WriteString(">")
+
 		blocks = append(blocks, builder.String())
 		listItems = listItems[:0]
 		orderedList = false
@@ -348,26 +372,32 @@ func renderMarkdownBlockHTML(value any) string {
 		if trimmed == "" {
 			flushParagraph()
 			flushList()
+
 			continue
 		}
 
 		if item, isOrdered, ok := parseMarkdownListItem(trimmed); ok {
 			flushParagraph()
+
 			if len(listItems) > 0 && orderedList != isOrdered {
 				flushList()
 			}
 
 			orderedList = isOrdered
+
 			listItems = append(listItems, item)
+
 			continue
 		}
 
 		flushList()
+
 		paragraph = append(paragraph, trimmed)
 	}
 
 	flushParagraph()
 	flushList()
+
 	return strings.Join(blocks, "\n")
 }
 
@@ -383,12 +413,15 @@ func parseMarkdownListItem(line string) (item string, ordered bool, ok bool) {
 	for index < len(line) && line[index] >= '0' && line[index] <= '9' {
 		index++
 	}
+
 	if index == 0 || index+1 >= len(line) {
 		return "", false, false
 	}
+
 	if line[index] != '.' && line[index] != ')' {
 		return "", false, false
 	}
+
 	if line[index+1] != ' ' && line[index+1] != '\t' {
 		return "", false, false
 	}
@@ -406,6 +439,7 @@ func parseInlineMarkdownLink(input string) (text, href string, consumed int, ok 
 	if closeBracket <= 1 {
 		return "", "", 0, false
 	}
+
 	if len(input) <= closeBracket+2 || input[closeBracket+1] != '(' {
 		return "", "", 0, false
 	}
@@ -441,11 +475,13 @@ func isSafeLinkHref(href string) bool {
 	if strings.HasPrefix(href, "#") {
 		return true
 	}
+
 	if strings.HasPrefix(href, "/") ||
 		strings.HasPrefix(href, "./") ||
 		strings.HasPrefix(href, "../") {
 		return true
 	}
+
 	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
 		return true
 	}
@@ -462,6 +498,7 @@ func normalizeTableCell(value string) string {
 
 	parts := strings.Split(value, "\n")
 	normalizedParts := make([]string, 0, len(parts))
+
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -474,6 +511,7 @@ func normalizeTableCell(value string) string {
 	normalized := strings.Join(normalizedParts, " ")
 	normalized = strings.Join(strings.Fields(normalized), " ")
 	normalized = strings.ReplaceAll(normalized, "|", "\\|")
+
 	return normalized
 }
 
@@ -485,20 +523,25 @@ func markdownHeadingAnchor(value string) string {
 	}
 
 	var out strings.Builder
+
 	out.Grow(len(trimmed))
 
 	lastDash := false
+
 	for _, r := range trimmed {
 		switch {
 		case unicode.IsLetter(r), unicode.IsDigit(r), r == '_':
 			out.WriteRune(r)
+
 			lastDash = false
+
 		case unicode.IsSpace(r), r == '-':
 			if lastDash || out.Len() == 0 {
 				continue
 			}
 
 			out.WriteByte('-')
+
 			lastDash = true
 		}
 	}

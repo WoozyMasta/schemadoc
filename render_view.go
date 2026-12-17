@@ -1,33 +1,42 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
 import (
 	"errors"
 	"maps"
-	"path"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/woozymasta/schemadoc/internal/sourceurl"
+
+	"github.com/woozymasta/schemadoc/internal/pointer"
 )
 
 // definitionEdge is one graph edge from a definition property path to another definition.
 type definitionEdge struct {
-	Target string
-	Path   schemaPath
+	Target string     // referenced definition name
+	Path   schemaPath // path from the referring definition
 }
 
 // definitionPathState is one BFS queue item for definition path traversal.
 type definitionPathState struct {
-	Ancestors  map[string]struct{}
-	Definition string
-	Prefix     schemaPath
+	Ancestors  map[string]struct{} // definitions already visited on this path
+	Definition string              // current graph node
+	Prefix     schemaPath          // path accumulated from the root
+}
+
+// propertyPathFilterOptions defines path filtering options for rendered properties.
+type propertyPathFilterOptions struct {
+	RootPath     schemaPath // exact path of the property at the document root
+	HideRootPath bool       // omits the direct root path while retaining nested uses
 }
 
 // buildRenderView prepares data for markdown template rendering.
-func buildRenderView(doc schemaDocument, opt Options) (renderView, error) {
+func buildRenderView(doc *schemaDocument, opt *Options) (renderView, error) {
 	title := strings.TrimSpace(opt.Title)
 	if title == "" {
 		title = defaultTitle
@@ -40,9 +49,10 @@ func buildRenderView(doc schemaDocument, opt Options) (renderView, error) {
 	if sourcePath == "" {
 		sourcePath = "(memory)"
 	}
+
 	rawSourceURL := strings.TrimSpace(opt.SourceRawPath)
 	if rawSourceURL == "" {
-		rawSourceURL = buildSchemaSourceURL(doc.ID, sourcePath)
+		rawSourceURL = sourceurl.RawFile(doc.ID, sourcePath)
 	}
 
 	rootName := rootDefinitionName(doc.Ref)
@@ -50,6 +60,7 @@ func buildRenderView(doc schemaDocument, opt Options) (renderView, error) {
 	rootDefinition := renderRootDefinitionName(rootName, definitions)
 	edges := definitionEdgesByDefinition(definitions)
 	defOrder := definitionOrder(definitions, rootDefinition, edges)
+
 	if len(defOrder) == 0 {
 		return renderView{}, errors.New("schema has no definitions to render")
 	}
@@ -62,7 +73,7 @@ func buildRenderView(doc schemaDocument, opt Options) (renderView, error) {
 		SourceSchema:       escapeInline(sourcePath),
 		SourceFileURL:      buildSourceFileURL(sourcePath, doc.ID),
 		SchemaSourceURL:    rawSourceURL,
-		SchemaBrowserURL:   buildSchemaBrowserURL(doc.ID, sourcePath),
+		SchemaBrowserURL:   sourceurl.Browser(doc.ID, sourcePath),
 		SchemaID:           escapeInline(orNone(doc.ID)),
 		SchemaDraft:        escapeInline(orNone(doc.Schema)),
 		SchemaDraftSupport: draftSupportText(doc.Draft),
@@ -99,6 +110,7 @@ func buildRenderView(doc schemaDocument, opt Options) (renderView, error) {
 
 		basePaths := definitionPaths[defName]
 		isRootDefinition := defName == rootDefinition
+
 		for _, propName := range order {
 			prop := properties[propName]
 			propRequired := isRequired(required, propName)
@@ -126,6 +138,7 @@ func buildRenderView(doc schemaDocument, opt Options) (renderView, error) {
 	if len(view.Definitions) == 0 {
 		return renderView{}, errors.New("schema has no renderable definitions")
 	}
+
 	applyPathLinks(&view, pathAnchors)
 
 	return view, nil
@@ -148,7 +161,7 @@ func buildSourceFileURL(sourcePath, schemaID string) string {
 		return ""
 	}
 
-	if browser := buildSchemaBrowserURL(schemaID, sourcePath); browser != "" {
+	if browser := sourceurl.Browser(schemaID, sourcePath); browser != "" {
 		return browser
 	}
 
@@ -157,114 +170,6 @@ func buildSourceFileURL(sourcePath, schemaID string) string {
 	}
 
 	return strings.ReplaceAll(sourcePath, "\\", "/")
-}
-
-// buildSchemaSourceURL builds raw GitHub URL for source schema file when possible.
-func buildSchemaSourceURL(schemaID, sourcePath string) string {
-	return buildGitHubFileURL(schemaID, sourcePath, true)
-}
-
-// SchemaSourceURL returns a raw source URL for a file-backed schema when possible.
-func SchemaSourceURL(schemaBytes []byte, sourcePath string) string {
-	doc, err := parseDocument(schemaBytes)
-	if err != nil {
-		return ""
-	}
-
-	return buildSchemaSourceURL(doc.ID, sourcePath)
-}
-
-// buildSchemaBrowserURL builds browser-friendly GitHub file URL when possible.
-func buildSchemaBrowserURL(schemaID, sourcePath string) string {
-	return buildGitHubFileURL(schemaID, sourcePath, false)
-}
-
-// buildGitHubFileURL builds GitHub file URL using HEAD for default branch.
-func buildGitHubFileURL(schemaID, sourcePath string, raw bool) string {
-	sourcePath = strings.TrimSpace(sourcePath)
-	if sourcePath == "" || sourcePath == "(memory)" {
-		return ""
-	}
-	if strings.Contains(sourcePath, ":\\") || strings.HasPrefix(sourcePath, "/") {
-		return ""
-	}
-
-	schemaID = strings.TrimSpace(schemaID)
-	if schemaID == "" {
-		return ""
-	}
-
-	owner, repo, ok := parseGitHubOwnerRepo(schemaID)
-	if !ok {
-		return ""
-	}
-
-	sourcePath = strings.ReplaceAll(sourcePath, "\\", "/")
-	sourcePath = strings.TrimPrefix(path.Clean("/"+sourcePath), "/")
-	if sourcePath == "" || sourcePath == "." {
-		return ""
-	}
-
-	if raw {
-		return "https://raw.githubusercontent.com/" + owner + "/" + repo + "/HEAD/" + sourcePath
-	}
-
-	return "https://github.com/" + owner + "/" + repo + "/blob/HEAD/" + sourcePath
-}
-
-// parseGitHubOwnerRepo extracts owner/repo from common GitHub URL forms.
-func parseGitHubOwnerRepo(schemaID string) (string, string, bool) {
-	schemaID = strings.TrimSpace(schemaID)
-	if schemaID == "" {
-		return "", "", false
-	}
-
-	var rest string
-	var ok bool
-	for _, prefix := range []string{
-		"https://github.com/",
-		"http://github.com/",
-		"github.com/",
-	} {
-		rest, ok = cutPrefixFold(schemaID, prefix)
-		if ok {
-			break
-		}
-	}
-	if !ok {
-		return "", "", false
-	}
-
-	rest = strings.Trim(rest, "/")
-	if rest == "" {
-		return "", "", false
-	}
-
-	parts := strings.Split(rest, "/")
-	if len(parts) < 2 {
-		return "", "", false
-	}
-
-	owner := strings.TrimSpace(parts[0])
-	repo := strings.TrimSpace(parts[1])
-	if owner == "" || repo == "" {
-		return "", "", false
-	}
-
-	return owner, repo, true
-}
-
-// cutPrefixFold removes prefix when it matches case-insensitively.
-func cutPrefixFold(value, prefix string) (string, bool) {
-	if len(value) < len(prefix) {
-		return "", false
-	}
-
-	if !strings.EqualFold(value[:len(prefix)], prefix) {
-		return "", false
-	}
-
-	return value[len(prefix):], true
 }
 
 // buildContents builds a deterministic nested TOC from reference graph.
@@ -279,19 +184,23 @@ func buildContents(
 	}
 
 	adjacency := make(map[string][]string, len(definitions))
+
 	for _, name := range definitionOrder {
 		edges := edgesByDefinition[name]
 
 		seenTargets := make(map[string]struct{}, len(edges))
 		targets := make([]string, 0, len(edges))
+
 		for _, edge := range edges {
 			target := strings.TrimSpace(edge.Target)
 			if target == "" || target == name {
 				continue
 			}
+
 			if _, ok := definitions[target]; !ok {
 				continue
 			}
+
 			if _, ok := seenTargets[target]; ok {
 				continue
 			}
@@ -305,11 +214,14 @@ func buildContents(
 
 	entries := make([]tocEntry, 0, len(definitionOrder))
 	visited := make(map[string]struct{}, len(definitionOrder))
+
 	var walk func(name string, depth int)
+
 	walk = func(name string, depth int) {
 		if _, ok := visited[name]; ok {
 			return
 		}
+
 		if _, ok := definitions[name]; !ok {
 			return
 		}
@@ -329,6 +241,7 @@ func buildContents(
 	}
 
 	walk(rootDefinition, 0)
+
 	for _, name := range definitionOrder {
 		walk(name, 0)
 	}
@@ -350,17 +263,12 @@ func propertyHeadingName(key string, prop schemaValue) string {
 	return key
 }
 
-// propertyPathFilterOptions defines path filtering options for rendered properties.
-type propertyPathFilterOptions struct {
-	RootPath     schemaPath
-	HideRootPath bool
-}
-
 // filterPropertyPaths removes root-level property path when requested.
 func filterPropertyPaths(paths []schemaPath, opts propertyPathFilterOptions) []schemaPath {
 	if len(paths) == 0 {
 		return nil
 	}
+
 	if !opts.HideRootPath {
 		return paths
 	}
@@ -382,7 +290,12 @@ func filterPropertyPaths(paths []schemaPath, opts propertyPathFilterOptions) []s
 }
 
 // indexPathAnchors stores deterministic path prefix anchors and skips ambiguous mappings.
-func indexPathAnchors(pathAnchors map[string]string, ambiguous map[string]struct{}, paths []schemaPath, anchor string) {
+func indexPathAnchors(
+	pathAnchors map[string]string,
+	ambiguous map[string]struct{},
+	paths []schemaPath,
+	anchor string,
+) {
 	anchor = strings.TrimSpace(anchor)
 	if anchor == "" || len(paths) == 0 {
 		return
@@ -392,14 +305,18 @@ func indexPathAnchors(pathAnchors map[string]string, ambiguous map[string]struct
 		if len(path.segments) == 0 {
 			continue
 		}
+
 		key := path.key()
 
 		if _, blocked := ambiguous[key]; blocked {
 			continue
 		}
+
 		if existing, ok := pathAnchors[key]; ok && existing != anchor {
 			delete(pathAnchors, key)
+
 			ambiguous[key] = struct{}{}
+
 			continue
 		}
 
@@ -423,6 +340,7 @@ func applyPathLinks(view *renderView, pathAnchors map[string]string) {
 
 			if len(pathAnchors) == 0 {
 				property.Paths = pathPresentations(property.pathValues)
+
 				continue
 			}
 
@@ -442,13 +360,16 @@ func buildLinkedPath(path schemaPath, pathAnchors map[string]string) string {
 		return ""
 	}
 
-	var builder strings.Builder
-	var prefixKey strings.Builder
+	var (
+		builder   strings.Builder
+		prefixKey strings.Builder
+	)
 
 	for index, segmentValue := range path.segments {
 		separator := path.segmentSeparator(index)
 		segment := "`" + escapeInline(segmentValue.display()) + "`"
 		writeSchemaPathKey(&prefixKey, segmentValue)
+
 		if index < len(path.segments)-1 {
 			anchor, ok := pathAnchors[prefixKey.String()]
 			if ok && strings.TrimSpace(anchor) != "" {
@@ -458,6 +379,7 @@ func buildLinkedPath(path schemaPath, pathAnchors map[string]string) string {
 				builder.WriteString("](#")
 				builder.WriteString(anchor)
 				builder.WriteString(")")
+
 				continue
 			}
 		}
@@ -521,14 +443,17 @@ func buildDefinitionPaths(
 				Ancestors:  ancestors,
 			}
 			stateKey := definitionPathStateKey(nextState)
+
 			if _, ok := seenStates[stateKey]; ok {
 				continue
 			}
 
 			seenStates[stateKey] = struct{}{}
 			pathKey := edge.Target + "\x00" + nextPrefix.key()
+
 			if _, ok := seenPaths[pathKey]; !ok {
 				seenPaths[pathKey] = struct{}{}
+
 				paths[edge.Target] = append(paths[edge.Target], nextPrefix)
 			}
 
@@ -540,6 +465,7 @@ func buildDefinitionPaths(
 		sort.Slice(values, func(left, right int) bool {
 			return values[left].display() < values[right].display()
 		})
+
 		paths[name] = values
 	}
 
@@ -552,6 +478,7 @@ func definitionPathStateKey(state definitionPathState) string {
 	for name := range state.Ancestors {
 		ancestors = append(ancestors, name)
 	}
+
 	sort.Strings(ancestors)
 
 	return state.Definition + "\x00" + state.Prefix.key() + "\x00" + strings.Join(ancestors, "\x00")
@@ -570,6 +497,7 @@ func buildPropertyPaths(basePaths []schemaPath, propertyName string, hideRootPat
 
 	dedup := make(map[string]schemaPath, len(basePaths))
 	rootPath := schemaPath{}.appendProperty(propertyName)
+
 	for _, base := range basePaths {
 		path := base.appendProperty(propertyName)
 		if len(path.segments) == 0 {
@@ -634,6 +562,7 @@ func definitionEdges(node schemaValue) []definitionEdge {
 
 	orderedProperties := propertyOrder(nodeRequired(node), properties)
 	propertyRank := make(map[string]int, len(orderedProperties))
+
 	for index, name := range orderedProperties {
 		propertyRank[name] = index
 	}
@@ -647,9 +576,11 @@ func definitionEdges(node schemaValue) []definitionEdge {
 		if leftOK && rightOK && leftRank != rightRank {
 			return leftRank < rightRank
 		}
+
 		if leftOK != rightOK {
 			return leftOK
 		}
+
 		if out[left].Path.display() != out[right].Path.display() {
 			return out[left].Path.display() < out[right].Path.display()
 		}
@@ -732,7 +663,10 @@ func collectDefinitionEdges(
 		for _, key := range sortedSchemaValueKeys(nested) {
 			collectDefinitionEdges(
 				nested[key],
-				append(path, schemaPathSegment{kind: schemaPathProperty, value: key}),
+				append(path, schemaPathSegment{
+					kind:  schemaPathProperty,
+					value: key,
+				}),
 				edgeMap,
 			)
 		}
@@ -742,7 +676,10 @@ func collectDefinitionEdges(
 		for _, key := range sortedSchemaValueKeys(nested) {
 			collectDefinitionEdges(
 				nested[key],
-				append(path, schemaPathSegment{kind: schemaPathProperty, value: key}),
+				append(path, schemaPathSegment{
+					kind:  schemaPathProperty,
+					value: key,
+				}),
 				edgeMap,
 			)
 		}
@@ -753,7 +690,10 @@ func collectDefinitionEdges(
 			for _, key := range sortedSchemaValueKeys(nested) {
 				collectDefinitionEdges(
 					nested[key],
-					append(path, schemaPathSegment{kind: schemaPathProperty, value: key}),
+					append(path, schemaPathSegment{
+						kind:  schemaPathProperty,
+						value: key,
+					}),
 					edgeMap,
 				)
 			}
@@ -770,6 +710,7 @@ func collectDefinitionEdgesAny(raw any, path []schemaPathSegment, edgeMap map[st
 		for _, value := range typed {
 			collectDefinitionEdgesAny(value, path, edgeMap)
 		}
+
 	default:
 		value, ok := toSchemaValue(raw)
 		if !ok {
@@ -788,7 +729,10 @@ func addDefinitionEdge(edgeMap map[string]definitionEdge, path []schemaPathSegme
 	}
 
 	materialized := schemaPath{segments: slices.Clone(path)}
-	edge := definitionEdge{Path: materialized, Target: target}
+	edge := definitionEdge{
+		Path:   materialized,
+		Target: target,
+	}
 	edgeMap[target+"\x00"+materialized.key()] = edge
 }
 
@@ -827,17 +771,19 @@ func sortedSchemaValueKeys(values map[string]schemaValue) []string {
 	}
 
 	sort.Strings(out)
+
 	return out
 }
 
 // renderDefinitions preserves root content alongside named definitions.
-func renderDefinitions(doc schemaDocument, rootName string) map[string]schemaValue {
+func renderDefinitions(doc *schemaDocument, rootName string) map[string]schemaValue {
 	definitions := make(map[string]schemaValue, len(doc.Defs)+1)
 	maps.Copy(definitions, doc.Defs)
 
 	name := strings.TrimSpace(rootName)
 	if len(definitions) == 0 && name != "" {
 		definitions[name] = doc.Root
+
 		return definitions
 	}
 
@@ -866,7 +812,9 @@ func renderRootDefinitionName(rootName string, definitions map[string]schemaValu
 	for name := range definitions {
 		names = append(names, name)
 	}
+
 	sort.Strings(names)
+
 	if len(names) > 0 {
 		return names[0]
 	}
@@ -879,6 +827,7 @@ func hasRenderableRootContent(root schemaValue) bool {
 	if root.Bool != nil {
 		return true
 	}
+
 	if root.Object == nil {
 		return false
 	}
@@ -887,6 +836,7 @@ func hasRenderableRootContent(root schemaValue) bool {
 		switch key {
 		case "$schema", "$id", "id", "$ref", "$dynamicRef", "$recursiveRef", "$defs", "definitions":
 			continue
+
 		default:
 			return true
 		}
@@ -920,6 +870,7 @@ func definitionOrder(
 	}
 
 	sort.Strings(keys)
+
 	if len(keys) == 0 {
 		return nil
 	}
@@ -939,23 +890,28 @@ func definitionOrder(
 
 	out := make([]string, 0, len(keys))
 	visited := make(map[string]struct{}, len(keys))
+
 	var walk func(string)
+
 	walk = func(name string) {
 		if _, ok := visited[name]; ok {
 			return
 		}
+
 		if _, ok := defs[name]; !ok {
 			return
 		}
 
 		visited[name] = struct{}{}
 		out = append(out, name)
+
 		for _, edge := range edgesByDefinition[name] {
 			walk(edge.Target)
 		}
 	}
 
 	walk(root)
+
 	for _, name := range keys {
 		walk(name)
 	}
@@ -971,8 +927,10 @@ func propertyOrder(required []string, properties map[string]schemaValue) []strin
 
 	keys := make([]string, 0, len(properties))
 	hasSchemaOrder := false
+
 	for key, property := range properties {
 		keys = append(keys, key)
+
 		if property.Object == nil {
 			continue
 		}
@@ -1012,29 +970,17 @@ func propertyOrder(required []string, properties map[string]schemaValue) []strin
 	}
 
 	sort.Strings(optional)
+
 	out = append(out, optional...)
+
 	return out
 }
 
 // rootDefinitionName extracts definition name from local JSON pointer reference.
 func rootDefinitionName(ref string) string {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return ""
-	}
-
-	for _, prefix := range []string{"#/$defs/", "#/definitions/"} {
-		if !strings.HasPrefix(ref, prefix) {
-			continue
-		}
-
-		path := strings.TrimPrefix(ref, prefix)
-		if path == "" {
-			return ""
-		}
-
-		parts := strings.Split(path, "/")
-		return parts[0]
+	parts, err := pointer.Fragment(ref)
+	if err == nil && len(parts) >= 2 && (parts[0] == "$defs" || parts[0] == "definitions") {
+		return parts[1]
 	}
 
 	return ""

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,20 +15,19 @@ import (
 	"testing"
 )
 
-func run(args []string, stdout, stderr io.Writer) int {
-	return runWithIO(args, os.Stdin, stdout, stderr)
-}
-
+// TestCLI_Schema2Doc covers template selection, metadata and output routing.
 func TestCLI_Schema2Doc(t *testing.T) {
 	t.Parallel()
 
 	schemaPath := repoTestdataPath(t, "generated", "app.schema.json")
 	customTemplatePath := filepath.Join(t.TempDir(), "custom.gotmpl")
-	if err := os.WriteFile(
-		customTemplatePath,
-		[]byte("# custom\n{{ range .Definitions }}- {{ .Name }}\n{{ end }}\n"),
-		0o600,
-	); err != nil {
+
+	const customTemplate = `# custom
+{{ range .Definitions }}- {{ .Name }}
+{{ end }}
+`
+
+	if err := os.WriteFile(customTemplatePath, []byte(customTemplate), 0o600); err != nil {
 		t.Fatalf("write custom template: %v", err)
 	}
 
@@ -139,9 +140,15 @@ func TestCLI_Schema2Doc(t *testing.T) {
 	for index := range testCases {
 		testCase := testCases[index]
 		t.Run(testCase.name, func(t *testing.T) {
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
+			t.Parallel()
+
+			var (
+				stdout bytes.Buffer
+				stderr bytes.Buffer
+			)
+
 			args := append([]string{}, testCase.args...)
+
 			if testCase.outFile != "" {
 				args = append(args, testCase.outFile)
 			}
@@ -164,6 +171,7 @@ func TestCLI_Schema2Doc(t *testing.T) {
 				content := string(data)
 				checkContainsAll(t, content, testCase.fileHas)
 				checkNotContainsAny(t, content, testCase.fileNoHas)
+
 				if stdout.Len() != 0 {
 					t.Fatalf("stdout should be empty for file output, got: %s", stdout.String())
 				}
@@ -172,6 +180,7 @@ func TestCLI_Schema2Doc(t *testing.T) {
 	}
 }
 
+// TestCLI_YAMLCommentPolicyFlags checks individual annotation switches.
 func TestCLI_YAMLCommentPolicyFlags(t *testing.T) {
 	t.Parallel()
 
@@ -188,12 +197,16 @@ func TestCLI_YAMLCommentPolicyFlags(t *testing.T) {
     }
   }
 }`
+
 	if err := os.WriteFile(schemaPath, []byte(schema), 0o600); err != nil {
 		t.Fatalf("write schema: %v", err)
 	}
 
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
+	var (
+		stdout bytes.Buffer
+		stderr bytes.Buffer
+	)
+
 	code := run([]string{
 		"schema2yaml",
 		"--yaml-no-titles",
@@ -201,6 +214,7 @@ func TestCLI_YAMLCommentPolicyFlags(t *testing.T) {
 		"none",
 		schemaPath,
 	}, &stdout, &stderr)
+
 	if code != 0 {
 		t.Fatalf("run exit code = %d, want 0; stderr: %s", code, stderr.String())
 	}
@@ -210,6 +224,7 @@ func TestCLI_YAMLCommentPolicyFlags(t *testing.T) {
 	checkContainsAll(t, output, []string{"# Value description.", "value: selected"})
 }
 
+// TestCLI_YAMLCommentSpacingFull checks paragraph breaks in YAML output.
 func TestCLI_YAMLCommentSpacingFull(t *testing.T) {
 	t.Parallel()
 
@@ -224,41 +239,56 @@ func TestCLI_YAMLCommentSpacingFull(t *testing.T) {
     }
   }
 }`
+
 	if err := os.WriteFile(schemaPath, []byte(schema), 0o600); err != nil {
 		t.Fatalf("write schema: %v", err)
 	}
 
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
+	var (
+		stdout bytes.Buffer
+		stderr bytes.Buffer
+	)
+
 	code := run([]string{
 		"schema2yaml",
 		"--yaml-comments-spacing",
 		"full",
 		schemaPath,
 	}, &stdout, &stderr)
+
 	if code != 0 {
 		t.Fatalf("run exit code = %d, want 0; stderr: %s", code, stderr.String())
 	}
 
 	checkContainsAll(t, stdout.String(), []string{
-		"# Value description.\n#\n# Default: selected\nvalue: selected",
+		`# Value description.
+#
+# Default: selected
+value: selected`,
 	})
 }
 
+// TestCLI_ConstrainedDynamicMapEmbeddedExamples checks rendered samples with constrained map keys.
 func TestCLI_ConstrainedDynamicMapEmbeddedExamples(t *testing.T) {
 	t.Parallel()
 
 	schemaPath := repoTestdataPath(t, "cases", "positive", "objects", "constrained-dynamic-map.json")
+
 	for _, format := range []string{"json", "yaml"} {
-		format := format
 		t.Run(format, func(t *testing.T) {
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
+			t.Parallel()
+
+			var (
+				stdout bytes.Buffer
+				stderr bytes.Buffer
+			)
+
 			code := run(
 				[]string{"schema2doc", "--format", format, schemaPath},
 				&stdout,
 				&stderr,
 			)
+
 			if code != 0 {
 				t.Fatalf("run exit code = %d, want 0; stderr: %s", code, stderr.String())
 			}
@@ -273,9 +303,8 @@ func TestCLI_ConstrainedDynamicMapEmbeddedExamples(t *testing.T) {
 	}
 }
 
+// TestCLI_Schema2ExamplesAndTemplateAndConfig exercises example, template and configuration commands.
 func TestCLI_Schema2ExamplesAndTemplateAndConfig(t *testing.T) {
-	t.Parallel()
-
 	schemaPath := repoTestdataPath(t, "generated", "app.schema.json")
 	jsonOut := filepath.Join(t.TempDir(), "required.json")
 	yamlOut := filepath.Join(t.TempDir(), "required.yaml")
@@ -311,6 +340,15 @@ func TestCLI_Schema2ExamplesAndTemplateAndConfig(t *testing.T) {
 			code: 0,
 		},
 		{
+			name: "schema2yaml explicit editor URL",
+			args: []string{
+				"schema2yaml", "--source-raw-path", "https://schemas.example.com/service.json",
+				schemaPath,
+			},
+			code:      0,
+			stdoutHas: []string{"# yaml-language-server: $schema=https://schemas.example.com/service.json"},
+		},
+		{
 			name: "schema2yaml required file",
 			args: []string{"schema2yaml", "--mode", "required", schemaPath, yamlOut},
 			code: 0,
@@ -320,9 +358,13 @@ func TestCLI_Schema2ExamplesAndTemplateAndConfig(t *testing.T) {
 	for index := range testCases {
 		testCase := testCases[index]
 		t.Run(testCase.name, func(t *testing.T) {
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
+			var (
+				stdout bytes.Buffer
+				stderr bytes.Buffer
+			)
+
 			code := run(testCase.args, &stdout, &stderr)
+
 			if code != testCase.code {
 				t.Fatalf("run exit code = %d, want %d; stderr: %s", code, testCase.code, stderr.String())
 			}
@@ -360,11 +402,14 @@ func TestCLI_Schema2ExamplesAndTemplateAndConfig(t *testing.T) {
 	})
 }
 
+// TestCLI_ConfigExampleOrderAndComments checks generated configuration key order and annotations.
 func TestCLI_ConfigExampleOrderAndComments(t *testing.T) {
 	t.Parallel()
 
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
+	var (
+		stdout bytes.Buffer
+		stderr bytes.Buffer
+	)
 
 	code := run([]string{"config"}, &stdout, &stderr)
 	if code != 0 {
@@ -398,6 +443,7 @@ func TestCLI_ConfigExampleOrderAndComments(t *testing.T) {
 	}
 
 	last := -1
+
 	for _, marker := range order {
 		index := strings.Index(output, marker)
 		if index < 0 {
@@ -412,6 +458,7 @@ func TestCLI_ConfigExampleOrderAndComments(t *testing.T) {
 	}
 }
 
+// TestResolveBuildConfigPath checks explicit and default config paths.
 func TestResolveBuildConfigPath(t *testing.T) {
 	t.Parallel()
 
@@ -424,9 +471,8 @@ func TestResolveBuildConfigPath(t *testing.T) {
 	}
 }
 
+// TestCLI_ModCommands checks module commands and root identifier overrides.
 func TestCLI_ModCommands(t *testing.T) {
-	t.Parallel()
-
 	moduleRoot := findModuleRoot(t)
 	schemaOut := filepath.Join(t.TempDir(), "mod.schema.json")
 	rootIDSchemaOut := filepath.Join(t.TempDir(), "mod.root-id.schema.json")
@@ -442,52 +488,57 @@ func TestCLI_ModCommands(t *testing.T) {
 	}{
 		{
 			name:      "mod2schema stdout",
-			args:      []string{"mod2schema", "--type", "SchemaModel", moduleRoot},
+			args:      []string{"mod2schema", "--type", "Options", moduleRoot},
 			code:      0,
-			stdoutHas: []string{`"SchemaModel"`},
+			stdoutHas: []string{`"Options"`},
 		},
 		{
 			name: "mod2schema file",
-			args: []string{"mod2schema", "--type", "SchemaModel", moduleRoot, schemaOut},
+			args: []string{"mod2schema", "--type", "Options", moduleRoot, schemaOut},
 			code: 0,
 		},
 		{
 			name: "mod2schema root id",
 			args: []string{
-				"mod2schema", "--type", "SchemaModel", "--root-id",
+				"mod2schema", "--type", "Options", "--root-id",
 				"https://example.com/schema.json", moduleRoot, rootIDSchemaOut,
 			},
 			code: 0,
 		},
 		{
 			name: "mod2schema yaml file",
-			args: []string{"mod2schema", "--type", "SchemaModel", moduleRoot, schemaYAMLOut},
+			args: []string{"mod2schema", "--type", "Options", moduleRoot, schemaYAMLOut},
 			code: 0,
 		},
 		{
-			name: "mod2doc stdout",
-			args: []string{"mod2doc", "--type", "SchemaModel", moduleRoot},
-			code: 0, stdoutHas: []string{"# schema reference", "## Options"},
+			name:      "mod2doc stdout",
+			args:      []string{"mod2doc", "--type", "Options", moduleRoot},
+			code:      0,
+			stdoutHas: []string{"# schema reference", "## Options"},
 		},
 		{
 			name: "mod2doc file",
-			args: []string{"mod2doc", "--type", "SchemaModel", "--title", "Schema Model", moduleRoot, mdOut},
+			args: []string{"mod2doc", "--type", "Options", "--title", "Schema Model", moduleRoot, mdOut},
 			code: 0,
 		},
 		{
 			name:      "invalid type",
 			args:      []string{"mod2schema", "--type", "Schema-Model", moduleRoot},
 			code:      1,
-			stderrHas: []string{"run module schema generator:"},
+			stderrHas: []string{"invalid Go type name"},
 		},
 	}
 
 	for index := range testCases {
 		testCase := testCases[index]
 		t.Run(testCase.name, func(t *testing.T) {
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
+			var (
+				stdout bytes.Buffer
+				stderr bytes.Buffer
+			)
+
 			code := run(testCase.args, &stdout, &stderr)
+
 			if code != testCase.code {
 				t.Fatalf("run exit code = %d, want %d; stderr: %s", code, testCase.code, stderr.String())
 			}
@@ -501,18 +552,21 @@ func TestCLI_ModCommands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read mod schema: %v", err)
 	}
+
 	checkContainsAll(t, string(schemaContent), []string{`"Options"`})
 
 	rootIDSchemaContent, err := os.ReadFile(rootIDSchemaOut)
 	if err != nil {
 		t.Fatalf("read root ID schema: %v", err)
 	}
+
 	checkContainsAll(t, string(rootIDSchemaContent), []string{`"$id": "https://example.com/schema.json"`})
 
 	schemaYAMLContent, err := os.ReadFile(schemaYAMLOut)
 	if err != nil {
 		t.Fatalf("read mod yaml schema: %v", err)
 	}
+
 	checkContainsAll(t, string(schemaYAMLContent), []string{"$defs:", "Options:"})
 	checkNotContainsAny(t, string(schemaYAMLContent), []string{`"$defs"`})
 
@@ -520,13 +574,16 @@ func TestCLI_ModCommands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read mod markdown: %v", err)
 	}
+
 	checkContainsAll(t, string(mdContent), []string{"# Schema Model"})
 }
 
+// TestCLI_ModCommentModes compares raw and normalized Go documentation.
 func TestCLI_ModCommentModes(t *testing.T) {
 	t.Parallel()
 
 	moduleDir := filepath.Join(findModuleRoot(t), "modschema", "testdata", "comments")
+
 	var defaultDoc string
 
 	for _, mode := range []string{"", "raw", "plain"} {
@@ -537,6 +594,7 @@ func TestCLI_ModCommentModes(t *testing.T) {
 		}
 
 		args = append(args, moduleDir)
+
 		var stdout, stderr bytes.Buffer
 
 		if code := run(args, &stdout, &stderr); code != 0 {
@@ -546,10 +604,12 @@ func TestCLI_ModCommentModes(t *testing.T) {
 		switch mode {
 		case "":
 			defaultDoc = stdout.String()
+
 		case "raw":
 			if stdout.String() != defaultDoc {
 				t.Fatal("default mod2doc differs from explicit raw")
 			}
+
 		case "plain":
 			if stdout.String() == defaultDoc {
 				t.Fatal("plain mod2doc did not change comment rendering")
@@ -564,7 +624,11 @@ func TestCLI_ModCommentModes(t *testing.T) {
 	for _, command := range []string{"mod2schema", "mod2doc"} {
 		var stdout, stderr bytes.Buffer
 
-		if code := run([]string{command, "--type", "Config", "--comments", "invalid", moduleDir}, &stdout, &stderr); code == 0 {
+		if code := run(
+			[]string{command, "--type", "Config", "--comments", "invalid", moduleDir},
+			&stdout,
+			&stderr,
+		); code == 0 {
 			t.Fatalf("%s accepted invalid comment mode", command)
 		}
 
@@ -572,25 +636,29 @@ func TestCLI_ModCommentModes(t *testing.T) {
 	}
 }
 
+// TestCLI_BuildAndMergeAndErrors covers multi-stage jobs and invalid configurations.
 func TestCLI_BuildAndMergeAndErrors(t *testing.T) {
-	t.Parallel()
-
 	schemaPath := repoTestdataPath(t, "generated", "app.schema.json")
 	tempDir := t.TempDir()
 	firstOut := filepath.Join(tempDir, "first.json")
 	secondOut := filepath.Join(tempDir, "second.json")
 	buildConfig := filepath.Join(tempDir, "build.yaml")
-	buildConfigBody := strings.Join([]string{
-		"schema: " + filepath.ToSlash(schemaPath),
-		"schema2json:",
-		"  output: " + filepath.ToSlash(firstOut),
-		"---",
-		"schema: " + filepath.ToSlash(schemaPath),
-		"schema2json:",
-		"  output: " + filepath.ToSlash(secondOut),
-		"  mode: required",
-		"",
-	}, "\n")
+
+	buildConfigBody := fmt.Sprintf(
+		`schema: %[1]s
+schema2json:
+  output: %[2]s
+---
+schema: %[1]s
+schema2json:
+  output: %[3]s
+  mode: required
+`,
+		filepath.ToSlash(schemaPath),
+		filepath.ToSlash(firstOut),
+		filepath.ToSlash(secondOut),
+	)
+
 	if err := os.WriteFile(buildConfig, []byte(buildConfigBody), 0o600); err != nil {
 		t.Fatalf("write build config: %v", err)
 	}
@@ -603,6 +671,7 @@ func TestCLI_BuildAndMergeAndErrors(t *testing.T) {
 	basePath := filepath.Join(tempDir, "base.schema.json")
 	addonPath := filepath.Join(tempDir, "addon.schema.json")
 	mergeOut := filepath.Join(tempDir, "merged.schema.json")
+
 	if err := os.WriteFile(
 		basePath,
 		[]byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","$defs":{"Base":{"type":"object"}}}`),
@@ -610,9 +679,12 @@ func TestCLI_BuildAndMergeAndErrors(t *testing.T) {
 	); err != nil {
 		t.Fatalf("write base schema: %v", err)
 	}
+
 	if err := os.WriteFile(
 		addonPath,
-		[]byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","$defs":{"Linting_RunPolicyConfig":{"type":"object"}}}`),
+		[]byte(
+			`{"$schema":"https://json-schema.org/draft/2020-12/schema","$defs":{"Linting_RunPolicyConfig":{"type":"object"}}}`,
+		),
 		0o600,
 	); err != nil {
 		t.Fatalf("write addon schema: %v", err)
@@ -679,9 +751,13 @@ func TestCLI_BuildAndMergeAndErrors(t *testing.T) {
 	for index := range testCases {
 		testCase := testCases[index]
 		t.Run(testCase.name, func(t *testing.T) {
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
+			var (
+				stdout bytes.Buffer
+				stderr bytes.Buffer
+			)
+
 			code := run(testCase.args, &stdout, &stderr)
+
 			if code != testCase.code {
 				t.Fatalf("run exit code = %d, want %d; stderr: %s", code, testCase.code, stderr.String())
 			}
@@ -693,6 +769,7 @@ func TestCLI_BuildAndMergeAndErrors(t *testing.T) {
 	if _, err := os.Stat(firstOut); err != nil {
 		t.Fatalf("first build output missing: %v", err)
 	}
+
 	if _, err := os.Stat(secondOut); err != nil {
 		t.Fatalf("second build output missing: %v", err)
 	}
@@ -701,9 +778,11 @@ func TestCLI_BuildAndMergeAndErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read merged schema: %v", err)
 	}
+
 	checkContainsAll(t, string(mergeContent), []string{`"Linting_RunPolicyConfig"`})
 }
 
+// TestCLI_BuildCheckMode checks output drift without modifying files.
 func TestCLI_BuildCheckMode(t *testing.T) {
 	t.Parallel()
 
@@ -712,39 +791,38 @@ func TestCLI_BuildCheckMode(t *testing.T) {
 	jsonOut := filepath.Join(tempDir, "example.json")
 	mdOut := filepath.Join(tempDir, "schema.md")
 
-	generatedJSONBytes, err := os.ReadFile(
-		repoTestdataPath(t, "generated", "app.config.json"),
-	)
-	if err != nil {
-		t.Fatalf("read generated json fixture: %v", err)
-	}
-
-	generatedJSON := string(generatedJSONBytes)
-	if err := os.WriteFile(jsonOut, []byte(generatedJSON), 0o600); err != nil {
-		t.Fatalf("write json output fixture: %v", err)
-	}
+	copyGeneratedFixture(t, tempDir, "example.json", "app.config.json")
 
 	if err := os.WriteFile(mdOut, []byte("# stale\n"), 0o600); err != nil {
 		t.Fatalf("write markdown output fixture: %v", err)
 	}
 
 	configPath := filepath.Join(tempDir, "build-check.yaml")
-	configBody := strings.Join([]string{
-		"check: true",
-		"schema: " + filepath.ToSlash(schemaPath),
-		"schema2json:",
-		"  output: " + filepath.ToSlash(jsonOut),
-		"schema2doc:",
-		"  output: " + filepath.ToSlash(mdOut),
-		"",
-	}, "\n")
+
+	configBody := fmt.Sprintf(
+		`check: true
+schema: %s
+schema2json:
+  output: %s
+schema2doc:
+  output: %s
+`,
+		filepath.ToSlash(schemaPath),
+		filepath.ToSlash(jsonOut),
+		filepath.ToSlash(mdOut),
+	)
+
 	if err := os.WriteFile(configPath, []byte(configBody), 0o600); err != nil {
 		t.Fatalf("write build check config: %v", err)
 	}
 
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
+	var (
+		stdout bytes.Buffer
+		stderr bytes.Buffer
+	)
+
 	code := run([]string{"build", configPath}, &stdout, &stderr)
+
 	if code != 1 {
 		t.Fatalf("run exit code = %d, want 1; stderr: %s", code, stderr.String())
 	}
@@ -752,19 +830,14 @@ func TestCLI_BuildCheckMode(t *testing.T) {
 	checkContainsAll(t, stderr.String(), []string{"content differs"})
 }
 
+// TestCLI_BuildDerivesOutputPaths checks implicit filenames for built-in and custom templates.
 func TestCLI_BuildDerivesOutputPaths(t *testing.T) {
 	t.Parallel()
 
 	tempDir := t.TempDir()
 	schemaPath := filepath.Join(tempDir, "config.schema.json")
-	schemaFixture, err := os.ReadFile(repoTestdataPath(t, "generated", "app.schema.json"))
-	if err != nil {
-		t.Fatalf("read schema fixture: %v", err)
-	}
 
-	if err := os.WriteFile(schemaPath, schemaFixture, 0o600); err != nil {
-		t.Fatalf("write schema fixture copy: %v", err)
-	}
+	copyGeneratedFixture(t, tempDir, filepath.Base(schemaPath), "app.schema.json")
 
 	customTemplatePath := filepath.Join(tempDir, "reference.gotmpl")
 	customTemplate := `{{/*
@@ -775,50 +848,60 @@ schemadoc:
 */ -}}
 MANUAL(1)
 `
+
 	if err := os.WriteFile(customTemplatePath, []byte(customTemplate), 0o600); err != nil {
 		t.Fatalf("write custom template: %v", err)
 	}
 
 	configPath := filepath.Join(tempDir, "build-derived.yaml")
-	configBody := strings.Join([]string{
-		"schema: " + filepath.ToSlash(schemaPath),
-		"schema2json: {}",
-		"schema2yaml: {}",
-		"schema2doc: {}",
-		"---",
-		"schema: " + filepath.ToSlash(schemaPath),
-		"schema2doc:",
-		"  template: table",
-		"---",
-		"schema: " + filepath.ToSlash(schemaPath),
-		"schema2doc:",
-		"  template: html",
-		"---",
-		"schema: " + filepath.ToSlash(schemaPath),
-		"schema2doc:",
-		"  template_file: " + filepath.ToSlash(customTemplatePath),
-		"",
-	}, "\n")
+
+	configBody := fmt.Sprintf(
+		`schema: %[1]s
+schema2json: {}
+schema2yaml: {}
+schema2doc: {}
+---
+schema: %[1]s
+schema2doc:
+  template: table
+---
+schema: %[1]s
+schema2doc:
+  template: html
+---
+schema: %[1]s
+schema2doc:
+  template_file: %[2]s
+`,
+		filepath.ToSlash(schemaPath),
+		filepath.ToSlash(customTemplatePath),
+	)
+
 	if err := os.WriteFile(configPath, []byte(configBody), 0o600); err != nil {
 		t.Fatalf("write build config: %v", err)
 	}
 
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
+	var (
+		stdout bytes.Buffer
+		stderr bytes.Buffer
+	)
+
 	code := run([]string{"build", configPath}, &stdout, &stderr)
+
 	if code != 0 {
 		t.Fatalf("run exit code = %d, want 0; stderr: %s", code, stderr.String())
 	}
 
 	base := strings.TrimSuffix(schemaPath, filepath.Ext(schemaPath))
 	expectedOutputs := []string{
-		base + ".json",
+		base + ".example.json",
 		base + ".yaml",
 		base + ".list.md",
 		base + ".table.md",
 		base + ".html",
 		base + ".man",
 	}
+
 	for _, path := range expectedOutputs {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("expected derived output %q: %v", path, err)
@@ -829,40 +912,44 @@ MANUAL(1)
 	if err != nil {
 		t.Fatalf("read derived document: %v", err)
 	}
+
 	if strings.Contains(string(docWithoutExample), "## Example ") {
 		t.Fatal("schema2doc without format unexpectedly rendered an example")
 	}
 }
 
+// TestCLI_BuildSourceMetadataOverrides checks explicit source links in generated documentation.
 func TestCLI_BuildSourceMetadataOverrides(t *testing.T) {
 	t.Parallel()
 
 	tempDir := t.TempDir()
 	schemaPath := filepath.Join(tempDir, "app.schema.json")
-	schemaFixture, err := os.ReadFile(repoTestdataPath(t, "generated", "app.schema.json"))
-	if err != nil {
-		t.Fatalf("read schema fixture: %v", err)
-	}
-	if err := os.WriteFile(schemaPath, schemaFixture, 0o600); err != nil {
-		t.Fatalf("write schema fixture: %v", err)
-	}
+
+	copyGeneratedFixture(t, tempDir, filepath.Base(schemaPath), "app.schema.json")
 
 	docPath := filepath.Join(tempDir, "app.md")
 	configPath := filepath.Join(tempDir, "build.yaml")
-	configBody := strings.Join([]string{
-		"schema: " + filepath.ToSlash(schemaPath),
-		"schema2doc:",
-		"  output: " + filepath.ToSlash(docPath),
-		"  source_path: docs/application.schema.json",
-		"  source_raw_path: https://schemas.example.com/application.json",
-		"",
-	}, "\n")
+
+	configBody := fmt.Sprintf(
+		`schema: %s
+schema2doc:
+  output: %s
+  source_path: docs/application.schema.json
+  source_raw_path: https://schemas.example.com/application.json
+`,
+		filepath.ToSlash(schemaPath),
+		filepath.ToSlash(docPath),
+	)
+
 	if err := os.WriteFile(configPath, []byte(configBody), 0o600); err != nil {
 		t.Fatalf("write build config: %v", err)
 	}
 
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
+	var (
+		stdout bytes.Buffer
+		stderr bytes.Buffer
+	)
+
 	if code := run([]string{"build", configPath}, &stdout, &stderr); code != 0 {
 		t.Fatalf("run exit code = %d; stderr: %s", code, stderr.String())
 	}
@@ -871,12 +958,38 @@ func TestCLI_BuildSourceMetadataOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read rendered document: %v", err)
 	}
+
 	checkContainsAll(t, string(doc), []string{
 		"Source file: [`docs/application.schema.json`](https://github.com/woozymasta/schemadoc-test-app/blob/HEAD/docs/application.schema.json)",
 		"Source URL: [Raw schema URL](https://schemas.example.com/application.json)",
 	})
 }
 
+// copyGeneratedFixture confines the writable copy to the test directory.
+func copyGeneratedFixture(t *testing.T, dir, name, fixture string) {
+	t.Helper()
+
+	data, err := os.ReadFile(repoTestdataPath(t, "generated", fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := errors.Join(root.WriteFile(name, data, 0o600), root.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// run invokes the CLI with process stdin and captured output streams.
+func run(args []string, stdout, stderr io.Writer) int {
+	return runWithIO(args, os.Stdin, stdout, stderr)
+}
+
+// firstReader falls back to standard input when no reader was supplied.
 func firstReader(reader io.Reader) io.Reader {
 	if reader != nil {
 		return reader
@@ -885,6 +998,7 @@ func firstReader(reader io.Reader) io.Reader {
 	return os.Stdin
 }
 
+// findModuleRoot locates the nearest ancestor containing go.mod.
 func findModuleRoot(t *testing.T) string {
 	t.Helper()
 
@@ -908,9 +1022,11 @@ func findModuleRoot(t *testing.T) string {
 	}
 
 	t.Fatal("module root with go.mod was not found")
+
 	return ""
 }
 
+// writeSchemaFixture creates a minimal schema for the requested dialect.
 func writeSchemaFixture(t *testing.T, schemaURI string) string {
 	t.Helper()
 
@@ -931,6 +1047,7 @@ func writeSchemaFixture(t *testing.T, schemaURI string) string {
     }
   }
 }`
+
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write schema fixture: %v", err)
 	}
@@ -938,13 +1055,16 @@ func writeSchemaFixture(t *testing.T, schemaURI string) string {
 	return path
 }
 
+// repoTestdataPath locates a fixture relative to the module root.
 func repoTestdataPath(t *testing.T, parts ...string) string {
 	t.Helper()
 
 	all := append([]string{findModuleRoot(t), "testdata"}, parts...)
+
 	return filepath.Join(all...)
 }
 
+// checkContainsAll reports missing output fragments.
 func checkContainsAll(t *testing.T, value string, expects []string) {
 	t.Helper()
 
@@ -955,6 +1075,7 @@ func checkContainsAll(t *testing.T, value string, expects []string) {
 	}
 }
 
+// checkNotContainsAny reports unexpected output fragments.
 func checkNotContainsAny(t *testing.T, value string, unexpected []string) {
 	t.Helper()
 

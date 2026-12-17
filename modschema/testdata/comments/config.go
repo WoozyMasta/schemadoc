@@ -27,6 +27,7 @@ type Config struct {
 	//
 	// [the guide]: https://example.com/guide
 	Text string `json:"text"`
+
 	// Tagged has a description supplied by a struct tag.
 	Tagged string `json:"tagged" jsonschema_description:"Keep [SomeType] and  double spaces."`
 }

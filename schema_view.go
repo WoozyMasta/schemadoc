@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -9,12 +9,19 @@ import (
 	"regexp"
 )
 
+const (
+	// schemaCompositionAnyOf allows one or more matching alternatives.
+	schemaCompositionAnyOf schemaCompositionKind = iota + 1
+	// schemaCompositionOneOf requires exactly one matching alternative.
+	schemaCompositionOneOf
+)
+
 // schemaSemanticView expands schema structure while retaining simultaneous constraints.
 type schemaSemanticView struct {
-	resolver                localSchemaResolver
-	dialect                 schemaDialect
-	deferRecursiveRefs      bool
-	conservativeUnevaluated bool // Generation leaves annotation scope to the root validator.
+	resolver                localSchemaResolver // looks up local references in the original document
+	dialect                 schemaDialect       // determines which keywords apply
+	deferRecursiveRefs      bool                // delays recursive edges until a value is needed
+	conservativeUnevaluated bool                // Generation leaves annotation scope to the root validator.
 }
 
 // effectiveSchema is the semantic view of one schema location.
@@ -25,25 +32,20 @@ type schemaSemanticView struct {
 // Terms describe validation semantics;
 // annotation accessors below describe schemadoc presentation precedence.
 type effectiveSchema struct {
-	terms             []schemaValue
-	compositionGroups []schemaComposition
-	referenceKeys     []string
-	deferredRefs      []string
+	terms             []schemaValue       // constraints applied together at this location
+	compositionGroups []schemaComposition // alternative sets kept separate during expansion
+	referenceKeys     []string            // resolved targets used to detect recursion
+	deferredRefs      []string            // recursive edges waiting for candidate generation
 }
 
 // schemaComposition is one anyOf or oneOf group preserved for later evaluation.
 type schemaComposition struct {
-	branches []effectiveSchema
-	kind     schemaCompositionKind
+	branches []effectiveSchema     // alternatives in source order
+	kind     schemaCompositionKind // controls whether one or several branches may match
 }
 
 // schemaCompositionKind identifies one composition operator.
 type schemaCompositionKind uint8
-
-const (
-	schemaCompositionAnyOf schemaCompositionKind = iota + 1
-	schemaCompositionOneOf
-)
 
 // schemaArrayCapabilities describe independent array-keyword capabilities.
 //
@@ -52,28 +54,28 @@ const (
 // Draft 2020-12 changes the tuple syntax,
 // so these capabilities cannot be represented by one legacy flag.
 type schemaArrayCapabilities struct {
-	TupleItems             bool
-	AdditionalItems        bool
-	PrefixItems            bool
-	SchemaItems            bool
-	ContainsBounds         bool
-	UnevaluatedItems       bool
-	ContainsEvaluatesItems bool
+	TupleItems             bool // allows an array of schemas in items
+	AdditionalItems        bool // applies an extra schema after a legacy tuple
+	PrefixItems            bool // uses prefixItems to describe a tuple
+	SchemaItems            bool // allows a single schema in items
+	ContainsBounds         bool // recognizes minContains and maxContains
+	UnevaluatedItems       bool // supports a fallback for unevaluated positions
+	ContainsEvaluatesItems bool // counts matches when tracking evaluated indices
 }
 
 // effectiveArrayItems describes one term's dialect-specific array keywords.
 type effectiveArrayItems = struct {
-	PrefixItems     *[]effectiveSchema
-	Items           *effectiveSchema
-	AdditionalItems *effectiveSchema
+	PrefixItems     *[]effectiveSchema // positional schemas, including an explicitly empty tuple
+	Items           *effectiveSchema   // schema for positions governed by items
+	AdditionalItems *effectiveSchema   // fallback after a legacy tuple
 }
 
 // effectiveArrayContains describes one simultaneous contains requirement.
 type effectiveArrayContains struct {
-	Schema     effectiveSchema
-	Minimum    int
-	Maximum    int
-	HasMaximum bool
+	Schema     effectiveSchema // predicate evaluated against each item
+	Minimum    int             // least number of matching items
+	Maximum    int             // upper bound when specified
+	HasMaximum bool            // distinguishes an explicit zero from no upper bound
 }
 
 // asSchemaValue returns a loss-aware schema representation for legacy callers.
@@ -88,6 +90,7 @@ func (schema effectiveSchema) asSchemaValue() schemaValue {
 	for _, term := range schema.terms {
 		allOfBranches = append(allOfBranches, rawSchemaValue(term))
 	}
+
 	for _, ref := range schema.deferredRefs {
 		allOfBranches = append(allOfBranches, map[string]any{"$ref": ref})
 	}
@@ -98,36 +101,22 @@ func (schema effectiveSchema) asSchemaValue() schemaValue {
 			for _, branch := range effectiveBranches {
 				branches = append(branches, rawSchemaValue(branch.asSchemaValue()))
 			}
+
 			allOfBranches = append(allOfBranches, map[string]any{keyword: branches})
 		}
 	}
 
 	object := map[string]any{"allOf": allOfBranches}
+
 	return schemaValue{Object: object}
 }
 
-// rawSchemaValue converts a normalized schema value back to JSON-like data.
-func rawSchemaValue(value schemaValue) any {
-	if value.Bool != nil {
-		return *value.Bool
-	}
-
-	return value.Object
-}
-
 // newSchemaSemanticView creates a semantic view for one parsed document.
-func newSchemaSemanticView(doc schemaDocument) schemaSemanticView {
+func newSchemaSemanticView(doc *schemaDocument) schemaSemanticView {
 	return schemaSemanticView{
 		resolver: newLocalSchemaResolver(doc.Raw),
 		dialect:  doc.Dialect,
 	}
-}
-
-// newSchemaSemanticViewPointer creates a view suitable for an example builder.
-func newSchemaSemanticViewPointer(doc schemaDocument) *schemaSemanticView {
-	view := newSchemaSemanticView(doc)
-	view.deferRecursiveRefs = true
-	return &view
 }
 
 // effective expands one schema value into a keyword-aware semantic view.
@@ -140,12 +129,14 @@ func (view *schemaSemanticView) expand(node schemaValue, active map[string]struc
 	if node.Bool != nil {
 		return effectiveSchema{terms: []schemaValue{node}}, nil
 	}
+
 	if node.Object == nil {
 		return effectiveSchema{}, nil
 	}
 
 	object := node.Object
 	ref := asString(object["$ref"])
+
 	if ref != "" {
 		if _, exists := active[ref]; exists {
 			if !view.deferRecursiveRefs {
@@ -163,6 +154,7 @@ func (view *schemaSemanticView) expand(node schemaValue, active map[string]struc
 			}
 
 			local := schemaValue{Object: withoutSchemaKeywords(object, "$ref")}
+
 			localView, err := view.expandLocal(local, active)
 			if err != nil {
 				return effectiveSchema{}, err
@@ -172,17 +164,21 @@ func (view *schemaSemanticView) expand(node schemaValue, active map[string]struc
 		}
 
 		active[ref] = struct{}{}
+
 		target, err := view.resolver.lookup(ref)
 		if err != nil {
 			delete(active, ref)
+
 			return effectiveSchema{}, err
 		}
 
 		resolved, err := view.expand(target, active)
 		delete(active, ref)
+
 		if err != nil {
 			return effectiveSchema{}, err
 		}
+
 		resolved.referenceKeys = append(resolved.referenceKeys, ref)
 
 		if !view.refSiblingsApply() {
@@ -190,6 +186,7 @@ func (view *schemaSemanticView) expand(node schemaValue, active map[string]struc
 		}
 
 		local := schemaValue{Object: withoutSchemaKeywords(object, "$ref")}
+
 		localView, err := view.expandLocal(local, active)
 		if err != nil {
 			return effectiveSchema{}, err
@@ -202,7 +199,10 @@ func (view *schemaSemanticView) expand(node schemaValue, active map[string]struc
 }
 
 // expandLocal expands composition keywords from one non-reference object.
-func (view *schemaSemanticView) expandLocal(node schemaValue, active map[string]struct{}) (effectiveSchema, error) {
+func (view *schemaSemanticView) expandLocal(
+	node schemaValue,
+	active map[string]struct{},
+) (effectiveSchema, error) {
 	if node.Object == nil {
 		return effectiveSchema{terms: []schemaValue{node}}, nil
 	}
@@ -221,11 +221,13 @@ func (view *schemaSemanticView) expandLocal(node schemaValue, active map[string]
 		if err != nil {
 			return effectiveSchema{}, err
 		}
+
 		result = combineEffectiveSchemas(result, expanded)
 	}
 
 	for _, keyword := range []string{"anyOf", "oneOf"} {
 		branches := make([]effectiveSchema, 0)
+
 		for _, raw := range asSlice(object[keyword]) {
 			branch, ok := toSchemaValue(raw)
 			if !ok {
@@ -236,8 +238,10 @@ func (view *schemaSemanticView) expandLocal(node schemaValue, active map[string]
 			if err != nil {
 				return effectiveSchema{}, err
 			}
+
 			branches = append(branches, expanded)
 		}
+
 		if len(branches) > 0 {
 			result.compositionGroups = append(result.compositionGroups, schemaComposition{
 				kind:     compositionKind(keyword),
@@ -286,29 +290,10 @@ func (view *schemaSemanticView) arrayCapabilities() schemaArrayCapabilities {
 	}
 }
 
-// combineEffectiveSchemas joins two conjunctive views without overwriting terms.
-func combineEffectiveSchemas(left, right effectiveSchema) effectiveSchema {
-	combined := effectiveSchema{
-		terms:             make([]schemaValue, 0, len(left.terms)+len(right.terms)),
-		compositionGroups: make([]schemaComposition, 0, len(left.compositionGroups)+len(right.compositionGroups)),
-		referenceKeys:     make([]string, 0, len(left.referenceKeys)+len(right.referenceKeys)),
-		deferredRefs:      make([]string, 0, len(left.deferredRefs)+len(right.deferredRefs)),
-	}
-	combined.terms = append(combined.terms, left.terms...)
-	combined.terms = append(combined.terms, right.terms...)
-	combined.compositionGroups = append(combined.compositionGroups, left.compositionGroups...)
-	combined.compositionGroups = append(combined.compositionGroups, right.compositionGroups...)
-	combined.referenceKeys = append(combined.referenceKeys, left.referenceKeys...)
-	combined.referenceKeys = append(combined.referenceKeys, right.referenceKeys...)
-	combined.deferredRefs = append(combined.deferredRefs, left.deferredRefs...)
-	combined.deferredRefs = append(combined.deferredRefs, right.deferredRefs...)
-
-	return combined
-}
-
 // properties returns property schemas combined by name without losing terms.
 func (schema effectiveSchema) properties(view *schemaSemanticView) (map[string]effectiveSchema, error) {
 	properties := make(map[string]effectiveSchema)
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
@@ -338,6 +323,7 @@ func (schema effectiveSchema) properties(view *schemaSemanticView) (map[string]e
 // this mirrors JSON Schema object evaluation for dynamic keys.
 func (schema effectiveSchema) property(view *schemaSemanticView, name string) (effectiveSchema, bool, error) {
 	selected := make([]effectiveSchema, 0)
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
@@ -352,6 +338,7 @@ func (schema effectiveSchema) property(view *schemaSemanticView, name string) (e
 			if err != nil {
 				return effectiveSchema{}, false, err
 			}
+
 			selected = append(selected, expanded)
 		}
 
@@ -366,16 +353,19 @@ func (schema effectiveSchema) property(view *schemaSemanticView, name string) (e
 			if !exists {
 				continue
 			}
+
 			patternSchema, valid := toSchemaValue(raw)
 			if !valid {
 				continue
 			}
 
 			matchedPattern = true
+
 			expanded, err := view.expand(patternSchema, make(map[string]struct{}))
 			if err != nil {
 				return effectiveSchema{}, false, err
 			}
+
 			selected = append(selected, expanded)
 		}
 
@@ -432,6 +422,7 @@ func (schema effectiveSchema) propertyForValue(
 			if err != nil {
 				return effectiveSchema{}, false, err
 			}
+
 			if childFound {
 				applicable = append(applicable, child)
 			}
@@ -458,19 +449,12 @@ func (schema effectiveSchema) propertyForValue(
 	return property, found, nil
 }
 
-// combinePropertySchemas joins a selected branch with conjunctive properties.
-func combinePropertySchemas(left, right effectiveSchema, leftFound bool) effectiveSchema {
-	if !leftFound {
-		return right
-	}
-
-	return combineEffectiveSchemas(left, right)
-}
-
 // required returns a stable union because all terms apply simultaneously.
 func (schema effectiveSchema) required() []string {
 	seen := make(map[string]struct{})
+
 	var result []string
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
@@ -493,11 +477,14 @@ func (schema effectiveSchema) required() []string {
 // This is presentation precedence, not a validation merge rule.
 func (schema effectiveSchema) annotation(keyword string) (any, bool) {
 	var value any
+
 	found := false
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
 		}
+
 		if candidate, exists := term.Object[keyword]; exists {
 			value, found = candidate, true
 		}
@@ -511,7 +498,9 @@ func (schema effectiveSchema) annotationForValue(keyword string) (any, bool) {
 	value, found := schema.annotation(keyword)
 	for _, group := range schema.compositionGroups {
 		annotated := 0
+
 		var common any
+
 		commonSet := false
 
 		for _, branch := range group.branches {
@@ -521,10 +510,13 @@ func (schema effectiveSchema) annotationForValue(keyword string) (any, bool) {
 			}
 
 			annotated++
+
 			if !commonSet {
 				common, commonSet = candidate, true
+
 				continue
 			}
+
 			if !equalJSONValue(common, candidate) {
 				return nil, false
 			}
@@ -533,9 +525,11 @@ func (schema effectiveSchema) annotationForValue(keyword string) (any, bool) {
 		if annotated == 0 {
 			continue
 		}
+
 		if annotated != len(group.branches) {
 			return nil, false
 		}
+
 		if found && !equalJSONValue(value, common) {
 			return nil, false
 		}
@@ -562,11 +556,13 @@ func (schema effectiveSchema) enumAnnotationForValue() ([]any, bool) {
 	for _, raw := range enums[1:] {
 		members := asSlice(raw)
 		filtered := intersection[:0]
+
 		for _, candidate := range intersection {
 			if containsJSONValue(members, candidate) {
 				filtered = append(filtered, candidate)
 			}
 		}
+
 		intersection = filtered
 	}
 
@@ -591,6 +587,7 @@ func (schema effectiveSchema) enums() []any {
 // keywordValues returns raw values for a keyword from all conjunctive terms.
 func (schema effectiveSchema) keywordValues(keyword string) []any {
 	values := make([]any, 0)
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
@@ -608,6 +605,7 @@ func (schema effectiveSchema) keywordValues(keyword string) []any {
 func (schema effectiveSchema) arrayItems(view *schemaSemanticView) ([]effectiveArrayItems, error) {
 	capabilities := view.arrayCapabilities()
 	items := make([]effectiveArrayItems, 0)
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
@@ -615,12 +613,14 @@ func (schema effectiveSchema) arrayItems(view *schemaSemanticView) ([]effectiveA
 
 		current := effectiveArrayItems{}
 		applicable := false
+
 		if capabilities.PrefixItems {
 			if prefix := asSlice(term.Object["prefixItems"]); len(prefix) > 0 {
 				expanded, err := expandSchemaSlice(view, prefix)
 				if err != nil {
 					return nil, err
 				}
+
 				current.PrefixItems = &expanded
 				applicable = true
 			}
@@ -633,6 +633,7 @@ func (schema effectiveSchema) arrayItems(view *schemaSemanticView) ([]effectiveA
 					if err != nil {
 						return nil, err
 					}
+
 					current.PrefixItems = &expanded
 					applicable = true
 				}
@@ -665,6 +666,7 @@ func (schema effectiveSchema) arrayItems(view *schemaSemanticView) ([]effectiveA
 				}
 			}
 		}
+
 		if applicable {
 			items = append(items, current)
 		}
@@ -677,6 +679,7 @@ func (schema effectiveSchema) arrayItems(view *schemaSemanticView) ([]effectiveA
 func (schema effectiveSchema) arrayContains(view *schemaSemanticView) ([]effectiveArrayContains, error) {
 	capabilities := view.arrayCapabilities()
 	result := make([]effectiveArrayContains, 0)
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
@@ -691,6 +694,7 @@ func (schema effectiveSchema) arrayContains(view *schemaSemanticView) ([]effecti
 		if !ok {
 			continue
 		}
+
 		expanded, err := view.expand(contains, make(map[string]struct{}))
 		if err != nil {
 			return nil, err
@@ -699,10 +703,12 @@ func (schema effectiveSchema) arrayContains(view *schemaSemanticView) ([]effecti
 		minimum := 1
 		maximum := 0
 		hasMaximum := false
+
 		if capabilities.ContainsBounds {
 			if value, ok := integerKeyword(term.Object, "minContains"); ok {
 				minimum = value
 			}
+
 			if value, ok := integerKeyword(term.Object, "maxContains"); ok {
 				maximum = value
 				hasMaximum = true
@@ -751,6 +757,7 @@ func (schema effectiveSchema) unevaluatedProperties(view *schemaSemanticView) ([
 // compositions returns preserved anyOf/oneOf groups in source order.
 func (schema effectiveSchema) compositions(kind string) [][]effectiveSchema {
 	result := make([][]effectiveSchema, 0)
+
 	for _, composition := range schema.compositionGroups {
 		if composition.kind == compositionKind(kind) {
 			result = append(result, composition.branches)
@@ -760,18 +767,13 @@ func (schema effectiveSchema) compositions(kind string) [][]effectiveSchema {
 	return result
 }
 
-// compositionKind converts a composition keyword to its internal kind.
-func compositionKind(keyword string) schemaCompositionKind {
-	if keyword == "oneOf" {
-		return schemaCompositionOneOf
-	}
-
-	return schemaCompositionAnyOf
-}
-
 // expandKeywordSchemas expands schema-valued occurrences of one keyword.
-func (schema effectiveSchema) expandKeywordSchemas(view *schemaSemanticView, keyword string) ([]effectiveSchema, error) {
+func (schema effectiveSchema) expandKeywordSchemas(
+	view *schemaSemanticView,
+	keyword string,
+) ([]effectiveSchema, error) {
 	result := make([]effectiveSchema, 0)
+
 	for _, term := range schema.terms {
 		if term.Object == nil {
 			continue
@@ -791,6 +793,53 @@ func (schema effectiveSchema) expandKeywordSchemas(view *schemaSemanticView, key
 	}
 
 	return result, nil
+}
+
+// rawSchemaValue converts a normalized schema value back to JSON-like data.
+func rawSchemaValue(value schemaValue) any {
+	if value.Bool != nil {
+		return *value.Bool
+	}
+
+	return value.Object
+}
+
+// combineEffectiveSchemas joins two conjunctive views without overwriting terms.
+func combineEffectiveSchemas(left, right effectiveSchema) effectiveSchema {
+	combined := effectiveSchema{
+		terms:             make([]schemaValue, 0, len(left.terms)+len(right.terms)),
+		compositionGroups: make([]schemaComposition, 0, len(left.compositionGroups)+len(right.compositionGroups)),
+		referenceKeys:     make([]string, 0, len(left.referenceKeys)+len(right.referenceKeys)),
+		deferredRefs:      make([]string, 0, len(left.deferredRefs)+len(right.deferredRefs)),
+	}
+	combined.terms = append(combined.terms, left.terms...)
+	combined.terms = append(combined.terms, right.terms...)
+	combined.compositionGroups = append(combined.compositionGroups, left.compositionGroups...)
+	combined.compositionGroups = append(combined.compositionGroups, right.compositionGroups...)
+	combined.referenceKeys = append(combined.referenceKeys, left.referenceKeys...)
+	combined.referenceKeys = append(combined.referenceKeys, right.referenceKeys...)
+	combined.deferredRefs = append(combined.deferredRefs, left.deferredRefs...)
+	combined.deferredRefs = append(combined.deferredRefs, right.deferredRefs...)
+
+	return combined
+}
+
+// combinePropertySchemas joins a selected branch with conjunctive properties.
+func combinePropertySchemas(left, right effectiveSchema, leftFound bool) effectiveSchema {
+	if !leftFound {
+		return right
+	}
+
+	return combineEffectiveSchemas(left, right)
+}
+
+// compositionKind converts a composition keyword to its internal kind.
+func compositionKind(keyword string) schemaCompositionKind {
+	if keyword == "oneOf" {
+		return schemaCompositionOneOf
+	}
+
+	return schemaCompositionAnyOf
 }
 
 // expandSchemaSlice expands valid schema values from one raw array.
@@ -826,6 +875,7 @@ func withoutSchemaKeywords(object map[string]any, keywords ...string) map[string
 
 	result := make(map[string]any, len(object))
 	maps.Copy(result, object)
+
 	for keyword := range removed {
 		delete(result, keyword)
 	}

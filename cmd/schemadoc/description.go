@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -10,7 +10,7 @@ import "github.com/woozymasta/flags"
 func configureDescriptions(parser *flags.Parser, options *cliOptions) {
 	parser.SetLongDescription(`{{.ProgramBaseName}} helps you build JSON Schema, docs, and example configs.
 
-You can generate docs from schema files, reflect Go types into schema,
+You can generate docs from schema files, derive schemas from Go types,
 merge schema fragments, and run multi-step jobs from config.`)
 
 	setCommandDescription(parser, &options.Template,
@@ -85,9 +85,9 @@ Reads schema from a file or stdin and writes YAML to a file or stdout.`,
 
 	setCommandDescription(parser, &options.ModuleToSchema,
 		"Generate JSON Schema from Go",
-		`Generate JSON Schema from a Go type. The target package must be importable; package main is not supported.
+		`Generate JSON Schema from a Go type. Static analysis also supports package main.
 Go comments are preserved by default; use --comments plain for portable plain text descriptions.
-Reflect only trusted local or remote modules: target init functions and transitive runtime imports execute with your permissions, without a sandbox.
+Use trusted sources. Loading invokes Go tools without running target initializers.
 Remote @latest references are non-deterministic and are rejected in build check mode.`,
 		flags.Example().
 			Option(&options.ModuleToSchema.ModuleFlags.TypeName, "Config").
@@ -109,7 +109,7 @@ Remote @latest references are non-deterministic and are rejected in build check 
 	setCommandDescription(parser, &options.ModuleToJSON,
 		"Generate example JSON from Go",
 		`Generate an example JSON payload directly from a Go type using the same target selection as mod2schema.
-Reflect only trusted modules: target initialization executes with your permissions.`,
+Use trusted sources. Loading invokes Go tools without running target initializers.`,
 		flags.Example().
 			Option(&options.ModuleToJSON.ModuleFlags.TypeName, "Config").
 			Arg(".").
@@ -125,7 +125,7 @@ Reflect only trusted modules: target initialization executes with your permissio
 		"Generate example YAML from Go",
 		`Generate an example YAML payload directly from a Go type using the same target selection as mod2schema.
 Go comments retain their source lines by default; use --comments plain to normalize them.
-Reflect only trusted modules: target initialization executes with your permissions.`,
+Use trusted sources. Loading invokes Go tools without running target initializers.`,
 		flags.Example().
 			Option(&options.ModuleToYAML.ModuleFlags.TypeName, "Config").
 			Arg(".").
@@ -143,7 +143,7 @@ Reflect only trusted modules: target initialization executes with your permissio
 		`Generate documentation directly from a Go type using the same module,
 package, and type selection rules as mod2schema.
 Go comments are preserved by default; use --comments plain to normalize them before rendering.
-Reflect only trusted local or remote modules: target init functions and transitive runtime imports execute with your permissions, without a sandbox.
+Use trusted sources. Loading invokes Go tools without running target initializers.
 Remote @latest references are non-deterministic and are rejected in build check mode.`,
 		flags.Example().
 			Option(&options.ModuleToMarkdown.ModuleFlags.TypeName, "Config").
@@ -217,7 +217,12 @@ Check mode stops on the first mismatch or missing output.`,
 
 // setCommandDescription applies a description and structured examples to one
 // registered command and fails fast when the command model is inconsistent.
-func setCommandDescription(parser *flags.Parser, target any, short, long string, examples ...*flags.CommandExample) {
+func setCommandDescription(
+	parser *flags.Parser,
+	target any,
+	short, long string,
+	examples ...*flags.CommandExample,
+) {
 	command, err := parser.CommandFor(target)
 	if err != nil {
 		panic(err)
@@ -225,6 +230,7 @@ func setCommandDescription(parser *flags.Parser, target any, short, long string,
 
 	command.SetShortDescription(short)
 	command.SetLongDescription(long)
+
 	if err := command.SetExamples(examples...); err != nil {
 		panic(err)
 	}

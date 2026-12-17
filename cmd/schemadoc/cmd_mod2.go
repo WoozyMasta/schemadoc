@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
 import (
 	"github.com/woozymasta/schemadoc"
+	"github.com/woozymasta/schemadoc/goschema"
 	"github.com/woozymasta/schemadoc/modschema"
 )
 
-// moduleOptionsFromFlags converts reflection flags into generator options.
-func moduleOptionsFromFlags(module string, flags moduleReflectFlags) modschema.Options {
-	return modschema.Options{
-		Module:            module,
-		Type:              flags.TypeName,
-		Package:           flags.PackagePath,
-		KeyNamer:          flags.KeyNamer,
-		TypeNamer:         modschema.TypeNamerMode(flags.TypeNamer),
-		Comments:          modschema.CommentMode(flags.Comments),
-		RootID:            flags.RootID,
-		JSONSchemaVersion: flags.JSONSchemaVersion,
+// moduleOptionsFromFlags converts source analysis flags into generator options.
+func moduleOptionsFromFlags(module string, flags moduleSourceFlags) *modschema.Source {
+	return &modschema.Source{
+		Module:   module,
+		Package:  flags.PackagePath,
+		Comments: modschema.CommentMode(flags.Comments),
+		Options: goschema.Options{
+			Type:      flags.TypeName,
+			KeyNamer:  flags.KeyNamer,
+			TypeNamer: goschema.TypeNamerMode(flags.TypeNamer),
+			RootID:    flags.RootID,
+			Tags:      goschema.TagMode(flags.Tags),
+		},
 	}
 }
 
@@ -30,11 +33,13 @@ func (command *moduleToJSONCommand) Execute(_ []string) error {
 		command.ExampleFlags.Mode,
 		schemadoc.ExampleFormatJSON,
 		command.Args.Output,
-		exampleOutputOptions{JSON: jsonOutputOptions{
-			Indent:     command.JSONFlags.Indent,
-			IndentType: command.JSONFlags.IndentType,
-			Minify:     command.JSONFlags.Minify,
-		}},
+		exampleOutputOptions{
+			JSON: jsonOutputOptions{
+				Indent:     command.JSONFlags.Indent,
+				IndentType: command.JSONFlags.IndentType,
+				Minify:     command.JSONFlags.Minify,
+			},
+		},
 	)
 }
 
@@ -45,7 +50,10 @@ func (command *moduleToYAMLCommand) Execute(_ []string) error {
 		command.ExampleFlags.Mode,
 		schemadoc.ExampleFormatYAML,
 		command.Args.Output,
-		exampleOutputOptions{YAML: yamlOutputFromFlags(yamlExampleFlags(command.YAMLFlags))},
+		exampleOutputOptions{
+			SourceRawPath: command.SourceRawPath,
+			YAML:          yamlOutputFromFlags(yamlExampleFlags(command.YAMLFlags)),
+		},
 	)
 }
 
@@ -64,7 +72,7 @@ func (command *moduleToSchemaCommand) Execute(_ []string) error {
 func (command *moduleToMarkdownCommand) Execute(_ []string) error {
 	return command.runner.runModuleToMarkdown(
 		moduleOptionsFromFlags(command.Args.Module, command.ModuleFlags),
-		markdownRenderRequest{
+		&markdownRenderRequest{
 			TemplateName:         command.TemplateFlags.TemplateName,
 			Title:                command.RenderFlags.Title,
 			Description:          command.RenderFlags.Description,

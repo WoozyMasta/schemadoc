@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 //go:build unix
 
@@ -21,8 +21,10 @@ import (
 	"time"
 )
 
+// TestCommandCancellationAfterRootExit checks descendants holding an inherited pipe.
 func TestCommandCancellationAfterRootExit(t *testing.T) {
 	t.Parallel()
+
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -30,11 +32,21 @@ func TestCommandCancellationAfterRootExit(t *testing.T) {
 
 	dir := t.TempDir()
 	parentReady, childReady := filepath.Join(dir, "parent"), filepath.Join(dir, "child")
+
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
+
 	command := exec.CommandContext(ctx, executable, "-test.run=^TestProcessFixture$")
-	command.Env = append(os.Environ(), "SCHEMADOC_PROCESS_FIXTURE=parent-exit", "SCHEMADOC_PROCESS_READY="+parentReady, "SCHEMADOC_PROCESS_CHILD_READY="+childReady)
+
+	command.Env = append(
+		os.Environ(),
+		"SCHEMADOC_PROCESS_FIXTURE=parent-exit",
+		"SCHEMADOC_PROCESS_READY="+parentReady,
+		"SCHEMADOC_PROCESS_CHILD_READY="+childReady,
+	)
+
 	var stderr bytes.Buffer
+
 	command.Stderr = &stderr
 
 	if err := runCommand(ctx, command); !errors.Is(err, context.DeadlineExceeded) {
@@ -57,7 +69,9 @@ func testProcessRunning(pid int) bool {
 			return false
 		}
 
-		if end := strings.LastIndex(string(content), ") "); end >= 0 && len(content) > end+2 && content[end+2] == 'Z' {
+		if end := strings.LastIndex(
+			string(content), ") ",
+		); end >= 0 && len(content) > end+2 && content[end+2] == 'Z' {
 			return false
 		}
 	}

@@ -34,7 +34,7 @@
 
 schemadoc helps you build JSON Schema, docs, and example configs.
 
-You can generate docs from schema files, reflect Go types into schema,
+You can generate docs from schema files, derive schemas from Go types,
 merge schema fragments, and run multi-step jobs from config.
 
 ## OPTIONS
@@ -118,6 +118,7 @@ schemadoc build schemadoc.build.yaml --index 1
 |Option|Description|Default|Required|
 |---|---|---|---|
 |`-i`, `--index`|Config document index: 0 runs all documents, 1..N runs one document|`0`|no|
+|`--expand-env`|Expand environment variables in build config values||no|
 |`-c`, `--check`|Check all selected build outputs without writing files||no|
 
 #### Arguments
@@ -149,6 +150,7 @@ schemadoc config --mode required > schemadoc.build.min.yaml
 |Option|Description|Default|Required|
 |---|---|---|---|
 |`-m`, `--mode`|More (all) or fewer (required) optional fields; choices: `all, required`|`all`|no|
+|`--editor-schema`|Emit the JSON Schema for partial jobs and defaults||no|
 
 #### Arguments
 
@@ -189,6 +191,7 @@ schemadoc merge --config schema-merge.yaml --check
 |`-f`, `--format`|Output format (inferred from output extension when omitted); choices: `json, yaml`|no|
 |`--array-op`|Array mode for CLI map operations; choices: `replace, append, append-unique`|no|
 |`--object-op`|Object mode for CLI map operations; choices: `merge, replace`|no|
+|`--expand-env`|Expand environment variables in merge config values|no|
 |`-c`, `--check`|Check rendered output against output file and exit non-zero on diff|no|
 |`--inplace`|Write result to source schema path when output path is not provided|no|
 |`--prune-unreachable-defs`|Remove unreachable entries from $defs after merge|no|
@@ -207,7 +210,7 @@ Generate docs from Go
 Generate documentation directly from a Go type using the same module,
 package, and type selection rules as mod2schema.
 Go comments are preserved by default; use --comments plain to normalize them before rendering.
-Reflect only trusted local or remote modules: target init functions and transitive runtime imports execute with your permissions, without a sandbox.
+Use trusted sources. Loading invokes Go tools without running target initializers.
 Remote @latest references are non-deterministic and are rejected in build check mode.
 
 **Usage:** `schemadoc [OPTIONS] mod2doc [mod2doc-OPTIONS]`
@@ -234,7 +237,7 @@ schemadoc mod2doc --mode required --format json --type Config github.com/acme/pr
 schemadoc mod2doc --type Config --key-namer snake . > model.snake.md
 ```
 
-#### Module Reflection
+#### Go Source
 
 |Option|Description|Default|Required|
 |---|---|---|---|
@@ -244,7 +247,7 @@ schemadoc mod2doc --type Config --key-namer snake . > model.snake.md
 |`--key-namer`|Field name style for fields without explicit json tags; choices: `none, snake, kebab, lower`|`none`|no|
 |`--type-namer`|External definition names: package base or full import path with stable hash; choices: `package, full`|`package`|no|
 |`--root-id`|Override generated root JSON Schema $id (absolute URI without fragment)||no|
-|`--jsonschema-version`|Override github.com/invopop/jsonschema version for helper module (for example: v0.14.0)||no|
+|`--tags`|Schema tag syntax; choices: `compact, separate, description`|`compact`|no|
 
 #### Embedded Example
 
@@ -307,7 +310,7 @@ schemadoc mod2doc --type Config --key-namer snake . > model.snake.md
 Generate example JSON from Go
 
 Generate an example JSON payload directly from a Go type using the same target selection as mod2schema.
-Reflect only trusted modules: target initialization executes with your permissions.
+Use trusted sources. Loading invokes Go tools without running target initializers.
 
 **Usage:** `schemadoc [OPTIONS] mod2json [mod2json-OPTIONS]`
 
@@ -321,7 +324,7 @@ schemadoc mod2json --type Config . > config.example.json
 schemadoc mod2json --type Config --mode required github.com/acme/project@v1.2.3 config.required.json
 ```
 
-#### Module Reflection
+#### Go Source
 
 |Option|Description|Default|Required|
 |---|---|---|---|
@@ -331,7 +334,7 @@ schemadoc mod2json --type Config --mode required github.com/acme/project@v1.2.3 
 |`--key-namer`|Field name style for fields without explicit json tags; choices: `none, snake, kebab, lower`|`none`|no|
 |`--type-namer`|External definition names: package base or full import path with stable hash; choices: `package, full`|`package`|no|
 |`--root-id`|Override generated root JSON Schema $id (absolute URI without fragment)||no|
-|`--jsonschema-version`|Override github.com/invopop/jsonschema version for helper module (for example: v0.14.0)||no|
+|`--tags`|Schema tag syntax; choices: `compact, separate, description`|`compact`|no|
 
 #### Example Generate
 
@@ -358,9 +361,9 @@ schemadoc mod2json --type Config --mode required github.com/acme/project@v1.2.3 
 
 Generate JSON Schema from Go
 
-Generate JSON Schema from a Go type. The target package must be importable; package main is not supported.
+Generate JSON Schema from a Go type. Static analysis also supports package main.
 Go comments are preserved by default; use --comments plain for portable plain text descriptions.
-Reflect only trusted local or remote modules: target init functions and transitive runtime imports execute with your permissions, without a sandbox.
+Use trusted sources. Loading invokes Go tools without running target initializers.
 Remote @latest references are non-deterministic and are rejected in build check mode.
 
 **Usage:** `schemadoc [OPTIONS] mod2schema [mod2schema-OPTIONS]`
@@ -379,7 +382,7 @@ schemadoc mod2schema --package github.com/acme/project/internal/config --type Co
 schemadoc mod2schema --type Config --key-namer snake github.com/acme/project@latest > schema.snake.json
 ```
 
-#### Module Reflection
+#### Go Source
 
 |Option|Description|Default|Required|
 |---|---|---|---|
@@ -389,7 +392,7 @@ schemadoc mod2schema --type Config --key-namer snake github.com/acme/project@lat
 |`--key-namer`|Field name style for fields without explicit json tags; choices: `none, snake, kebab, lower`|`none`|no|
 |`--type-namer`|External definition names: package base or full import path with stable hash; choices: `package, full`|`package`|no|
 |`--root-id`|Override generated root JSON Schema $id (absolute URI without fragment)||no|
-|`--jsonschema-version`|Override github.com/invopop/jsonschema version for helper module (for example: v0.14.0)||no|
+|`--tags`|Schema tag syntax; choices: `compact, separate, description`|`compact`|no|
 
 #### JSON Format
 
@@ -412,7 +415,7 @@ Generate example YAML from Go
 
 Generate an example YAML payload directly from a Go type using the same target selection as mod2schema.
 Go comments retain their source lines by default; use --comments plain to normalize them.
-Reflect only trusted modules: target initialization executes with your permissions.
+Use trusted sources. Loading invokes Go tools without running target initializers.
 
 **Usage:** `schemadoc [OPTIONS] mod2yaml [mod2yaml-OPTIONS]`
 
@@ -426,7 +429,13 @@ schemadoc mod2yaml --type Config . > config.example.yaml
 schemadoc mod2yaml --type Config --comments plain --mode required . config.required.yaml
 ```
 
-#### Module Reflection
+#### Generate example YAML from Go
+
+|Option|Description|Required|
+|---|---|---|
+|`--source-raw-path`|Schema URL for the YAML language server|no|
+
+#### Go Source
 
 |Option|Description|Default|Required|
 |---|---|---|---|
@@ -436,7 +445,7 @@ schemadoc mod2yaml --type Config --comments plain --mode required . config.requi
 |`--key-namer`|Field name style for fields without explicit json tags; choices: `none, snake, kebab, lower`|`none`|no|
 |`--type-namer`|External definition names: package base or full import path with stable hash; choices: `package, full`|`package`|no|
 |`--root-id`|Override generated root JSON Schema $id (absolute URI without fragment)||no|
-|`--jsonschema-version`|Override github.com/invopop/jsonschema version for helper module (for example: v0.14.0)||no|
+|`--tags`|Schema tag syntax; choices: `compact, separate, description`|`compact`|no|
 
 #### Example Generate
 
@@ -606,6 +615,12 @@ schemadoc schema2yaml schema.json > example.yaml
 ```shell
 schemadoc schema2yaml --mode all schema.json example.all.yaml
 ```
+
+#### Generate example YAML
+
+|Option|Description|Required|
+|---|---|---|
+|`--source-raw-path`|Schema URL for the YAML language server|no|
 
 #### Example Generate
 

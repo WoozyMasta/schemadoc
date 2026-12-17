@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -23,18 +23,12 @@ const (
 	ExampleModeRequired ExampleMode = "required"
 )
 
-// ExampleMode controls the preference for optional properties in valid examples.
-type ExampleMode string
-
 const (
 	// ExampleFormatJSON encodes example payload as JSON.
 	ExampleFormatJSON ExampleFormat = "json"
 	// ExampleFormatYAML encodes example payload as YAML.
 	ExampleFormatYAML ExampleFormat = "yaml"
 )
-
-// ExampleFormat configures output format for generated example payload.
-type ExampleFormat string
 
 const (
 	// ExampleIndentTypeSpace configures space-based JSON indentation.
@@ -59,6 +53,21 @@ const (
 	// YAMLCommentSpacingFull preserves paragraph breaks and separates annotations.
 	YAMLCommentSpacingFull YAMLCommentSpacing = "full"
 )
+
+// exampleScalarPlaceholders provides fallback values for scalar schema types.
+var exampleScalarPlaceholders = map[string]any{
+	"string":  "<string>",
+	"number":  0,
+	"integer": 0,
+	"boolean": false,
+	"null":    nil,
+}
+
+// ExampleMode controls the preference for optional properties in valid examples.
+type ExampleMode string
+
+// ExampleFormat configures output format for generated example payload.
+type ExampleFormat string
 
 // YAMLCommentExamples controls which schema examples are copied to YAML comments.
 type YAMLCommentExamples string
@@ -96,71 +105,40 @@ type YAMLCommentPolicy struct {
 	Spacing YAMLCommentSpacing `json:"spacing,omitempty" yaml:"spacing,omitempty"`
 }
 
-// ExampleOptions configures example output formatting.
+// ExampleOptions controls property selection and output formatting.
 type ExampleOptions struct {
-	// YAMLComments configures schema annotation comments in YAML output.
-	YAMLComments YAMLCommentPolicy
+	// Mode selects all eligible properties or only required ones. Defaults to all.
+	Mode ExampleMode
+
+	// Format selects JSON or YAML. Defaults to JSON.
+	Format ExampleFormat
+
+	// YAMLComments controls annotations. A nil policy uses the default comments.
+	YAMLComments *YAMLCommentPolicy
+
 	// JSONIndentType sets JSON indentation type: space or tab. Default is space.
 	JSONIndentType string
+
 	// JSONIndent sets JSON indentation width. Default is 2.
 	JSONIndent int
+
 	// YAMLIndent sets YAML indentation width. Default is 2.
 	YAMLIndent int
+
 	// JSONMinify enables minified JSON output.
 	JSONMinify bool
 }
 
-// exampleScalarPlaceholders provides fallback values for scalar schema types.
-var exampleScalarPlaceholders = map[string]any{
-	"string":  "<string>",
-	"number":  0,
-	"integer": 0,
-	"boolean": false,
-	"null":    nil,
-}
-
 // exampleBuilder converts normalized schema tree into example values.
 type exampleBuilder struct {
-	semantic     *schemaSemanticView
-	yamlComments YAMLCommentPolicy
+	semantic     *schemaSemanticView // resolves the schema at each output node
+	yamlComments YAMLCommentPolicy   // controls which annotations appear in the YAML output
 }
 
-// GenerateExampleJSON returns generated example payload encoded as pretty JSON.
-func GenerateExampleJSON(schemaBytes []byte, mode ExampleMode) ([]byte, error) {
-	return GenerateExampleJSONWithOptions(schemaBytes, mode, ExampleOptions{})
-}
-
-// GenerateExampleJSONWithOptions returns generated example payload encoded as JSON.
-func GenerateExampleJSONWithOptions(
-	schemaBytes []byte,
-	mode ExampleMode,
-	options ExampleOptions,
-) ([]byte, error) {
-	value, err := generateExampleValue(schemaBytes, mode)
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := marshalExampleJSON(value, normalizeExampleOptions(options))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrEncodeExampleJSON, err)
-	}
-
-	return data, nil
-}
-
-// GenerateExampleYAML returns generated example payload encoded as YAML.
-func GenerateExampleYAML(schemaBytes []byte, mode ExampleMode) ([]byte, error) {
-	return GenerateExampleYAMLWithOptions(schemaBytes, mode, ExampleOptions{})
-}
-
-// GenerateExampleYAMLWithOptions returns generated example payload encoded as YAML.
-func GenerateExampleYAMLWithOptions(
-	schemaBytes []byte,
-	mode ExampleMode,
-	options ExampleOptions,
-) ([]byte, error) {
-	mode, err := normalizeExampleMode(mode)
+// GenerateExample produces a JSON or YAML instance. The zero options select
+// JSON with all eligible properties.
+func GenerateExample(schemaBytes []byte, options ExampleOptions) ([]byte, error) {
+	options, err := normalizeExampleOptions(options)
 	if err != nil {
 		return nil, err
 	}
@@ -169,18 +147,33 @@ func GenerateExampleYAMLWithOptions(
 	if err != nil {
 		return nil, err
 	}
-	normalizedOptions := normalizeExampleOptions(options)
 
-	materializer := newExampleMaterializer(doc, mode)
+	return generateExample(&doc, options)
+}
+
+// generateExample shares the parsed document with the renderer.
+func generateExample(doc *schemaDocument, options ExampleOptions) ([]byte, error) {
+	materializer := newExampleMaterializer(doc, options.Mode)
+
 	value, err := materializer.materialize(doc.Root)
 	if err != nil {
 		return nil, err
 	}
 
+	if options.Format == ExampleFormatJSON {
+		data, err := marshalExampleJSON(value, options)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrEncodeExampleJSON, err)
+		}
+
+		return data, nil
+	}
+
 	builder := exampleBuilder{
 		semantic:     materializer.semantic,
-		yamlComments: normalizedOptions.YAMLComments,
+		yamlComments: normalizeYAMLCommentPolicy(options.YAMLComments),
 	}
+
 	rootNode, err := yamlNodeForValue(value)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEncodeExampleYAML, err)
@@ -188,209 +181,12 @@ func GenerateExampleYAMLWithOptions(
 
 	builder.annotateYAMLNode(rootNode, doc.Root)
 
-	data, err := marshalExampleYAMLNode(rootNode, normalizedOptions.YAMLIndent)
+	data, err := marshalExampleYAMLNode(rootNode, options.YAMLIndent)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEncodeExampleYAML, err)
 	}
 
 	return data, nil
-}
-
-// GenerateExample returns generated example payload encoded in selected format.
-func GenerateExample(schemaBytes []byte, mode ExampleMode, format ExampleFormat) ([]byte, error) {
-	return GenerateExampleWithOptions(schemaBytes, mode, format, ExampleOptions{})
-}
-
-// GenerateExampleWithOptions returns generated example payload encoded in selected format.
-func GenerateExampleWithOptions(
-	schemaBytes []byte,
-	mode ExampleMode,
-	format ExampleFormat,
-	options ExampleOptions,
-) ([]byte, error) {
-	format, err := normalizeExampleFormat(format)
-	if err != nil {
-		return nil, err
-	}
-
-	switch format {
-	case ExampleFormatJSON:
-		return GenerateExampleJSONWithOptions(schemaBytes, mode, options)
-	case ExampleFormatYAML:
-		return GenerateExampleYAMLWithOptions(schemaBytes, mode, options)
-	default:
-		return nil, fmt.Errorf("%w %q", ErrUnknownExampleFormat, format)
-	}
-}
-
-// normalizeExampleOptions sets default formatting values for example generation.
-func normalizeExampleOptions(options ExampleOptions) ExampleOptions {
-	if options.JSONIndent < 1 {
-		options.JSONIndent = 2
-	}
-
-	switch strings.ToLower(strings.TrimSpace(options.JSONIndentType)) {
-	case "", ExampleIndentTypeSpace:
-		options.JSONIndentType = ExampleIndentTypeSpace
-	case ExampleIndentTypeTab:
-		options.JSONIndentType = ExampleIndentTypeTab
-	default:
-		options.JSONIndentType = ExampleIndentTypeSpace
-	}
-
-	if options.YAMLIndent < 1 {
-		options.YAMLIndent = 2
-	}
-	options.YAMLComments = normalizeYAMLCommentPolicy(options.YAMLComments)
-
-	return options
-}
-
-// normalizeYAMLCommentPolicy applies defaults while preserving explicit false values.
-func normalizeYAMLCommentPolicy(policy YAMLCommentPolicy) YAMLCommentPolicy {
-	if policy.Titles == nil {
-		policy.Titles = boolPointer(true)
-	}
-	if policy.Descriptions == nil {
-		policy.Descriptions = boolPointer(true)
-	}
-	if policy.Defaults == nil {
-		policy.Defaults = boolPointer(true)
-	}
-	if policy.Enums == nil {
-		policy.Enums = boolPointer(true)
-	}
-
-	switch policy.Examples {
-	case YAMLCommentExamplesNone, YAMLCommentExamplesScalar, YAMLCommentExamplesAll:
-	default:
-		policy.Examples = YAMLCommentExamplesScalar
-	}
-
-	switch policy.ExampleFormat {
-	case YAMLCommentFormatInline, YAMLCommentFormatBlock:
-	default:
-		policy.ExampleFormat = YAMLCommentFormatBlock
-	}
-
-	switch policy.Spacing {
-	case YAMLCommentSpacingCompact, YAMLCommentSpacingFull:
-	default:
-		policy.Spacing = YAMLCommentSpacingCompact
-	}
-
-	return policy
-}
-
-// boolPointer returns a stable pointer for normalized boolean options.
-func boolPointer(value bool) *bool {
-	return &value
-}
-
-// generateExampleValue parses schema and builds example value for selected mode.
-func generateExampleValue(schemaBytes []byte, mode ExampleMode) (any, error) {
-	mode, err := normalizeExampleMode(mode)
-	if err != nil {
-		return nil, err
-	}
-
-	doc, err := parseDocument(schemaBytes)
-	if err != nil {
-		return nil, err
-	}
-
-	return newExampleMaterializer(doc, mode).materialize(doc.Root)
-}
-
-// normalizeExampleMode validates and normalizes caller mode value.
-func normalizeExampleMode(mode ExampleMode) (ExampleMode, error) {
-	normalized := ExampleMode(strings.ToLower(strings.TrimSpace(string(mode))))
-	switch normalized {
-	case ExampleModeAll, ExampleModeRequired:
-		return normalized, nil
-
-	default:
-		return "", fmt.Errorf("%w %q", ErrUnknownExampleMode, mode)
-	}
-}
-
-// normalizeExampleFormat validates and normalizes caller format value.
-func normalizeExampleFormat(format ExampleFormat) (ExampleFormat, error) {
-	normalized := ExampleFormat(strings.ToLower(strings.TrimSpace(string(format))))
-	switch normalized {
-	case ExampleFormatJSON, ExampleFormatYAML:
-		return normalized, nil
-
-	default:
-		return "", fmt.Errorf("%w %q", ErrUnknownExampleFormat, format)
-	}
-}
-
-// cloneJSONValue deep-copies maps and slices used as generated payload values.
-func cloneJSONValue(value any) any {
-	switch typed := value.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(typed))
-		for key, item := range typed {
-			out[key] = cloneJSONValue(item)
-		}
-		return out
-
-	case []any:
-		out := make([]any, 0, len(typed))
-		for _, item := range typed {
-			out = append(out, cloneJSONValue(item))
-		}
-		return out
-
-	default:
-		return typed
-	}
-}
-
-// marshalExampleJSON serializes example payload as JSON.
-func marshalExampleJSON(value any, options ExampleOptions) ([]byte, error) {
-	if options.JSONMinify {
-		return json.Marshal(value)
-	}
-
-	indent := strings.Repeat(" ", options.JSONIndent)
-	if options.JSONIndentType == ExampleIndentTypeTab {
-		indent = strings.Repeat("\t", options.JSONIndent)
-	}
-
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", indent)
-
-	if err := encoder.Encode(value); err != nil {
-		return nil, err
-	}
-
-	return out.Bytes(), nil
-}
-
-// marshalExampleYAML serializes example payload as YAML.
-func marshalExampleYAMLNode(node *yaml.Node, indent int) ([]byte, error) {
-	document := &yaml.Node{
-		Kind:    yaml.DocumentNode,
-		Content: []*yaml.Node{node},
-	}
-
-	var out bytes.Buffer
-	encoder := yaml.NewEncoder(&out)
-	encoder.SetIndent(indent)
-
-	if err := encoder.Encode(document); err != nil {
-		return nil, err
-	}
-
-	if err := encoder.Close(); err != nil {
-		return nil, err
-	}
-
-	return out.Bytes(), nil
 }
 
 // annotateYAMLNode assigns schema title/description comments to YAML map keys.
@@ -415,7 +211,9 @@ func (builder *exampleBuilder) annotateYAMLNodeAt(node *yaml.Node, schema schema
 		if err != nil {
 			return
 		}
+
 		reorderMappingNodeByEffectiveSchema(node, properties)
+
 		objectValue, decoded := yamlNodeValue(node)
 
 		for index := 0; index+1 < len(node.Content); index += 2 {
@@ -431,6 +229,7 @@ func (builder *exampleBuilder) annotateYAMLNodeAt(node *yaml.Node, schema schema
 					path.appendProperty(keyNode.Value),
 				)
 			}
+
 			if err != nil || !ok {
 				continue
 			}
@@ -450,6 +249,7 @@ func (builder *exampleBuilder) annotateYAMLNodeAt(node *yaml.Node, schema schema
 		for index, item := range node.Content {
 			value, decoded := yamlNodeValue(node)
 			itemSchema := effectiveArrayItemSchemaAt(effective, index, builder.semantic)
+
 			if decoded {
 				itemSchema = effectiveArrayItemSchemaAtValue(
 					effective,
@@ -459,9 +259,196 @@ func (builder *exampleBuilder) annotateYAMLNodeAt(node *yaml.Node, schema schema
 					path,
 				)
 			}
+
 			builder.annotateYAMLNodeAt(item, itemSchema, path.appendArrayItem())
 		}
 	}
+}
+
+// normalizeExampleOptions validates the selection and fills in formatting defaults.
+func normalizeExampleOptions(options ExampleOptions) (ExampleOptions, error) {
+	format, err := normalizeExampleFormat(options.Format)
+	if err != nil {
+		return ExampleOptions{}, err
+	}
+
+	mode, err := normalizeExampleMode(options.Mode)
+	if err != nil {
+		return ExampleOptions{}, err
+	}
+
+	options.Mode = mode
+	options.Format = format
+
+	if options.JSONIndent < 1 {
+		options.JSONIndent = 2
+	}
+
+	switch strings.ToLower(strings.TrimSpace(options.JSONIndentType)) {
+	case "", ExampleIndentTypeSpace:
+		options.JSONIndentType = ExampleIndentTypeSpace
+
+	case ExampleIndentTypeTab:
+		options.JSONIndentType = ExampleIndentTypeTab
+
+	default:
+		options.JSONIndentType = ExampleIndentTypeSpace
+	}
+
+	if options.YAMLIndent < 1 {
+		options.YAMLIndent = 2
+	}
+
+	return options, nil
+}
+
+// normalizeYAMLCommentPolicy applies defaults while preserving explicit false values.
+func normalizeYAMLCommentPolicy(input *YAMLCommentPolicy) YAMLCommentPolicy {
+	var policy YAMLCommentPolicy
+
+	if input != nil {
+		policy = *input
+	}
+
+	if policy.Titles == nil {
+		policy.Titles = new(true)
+	}
+
+	if policy.Descriptions == nil {
+		policy.Descriptions = new(true)
+	}
+
+	if policy.Defaults == nil {
+		policy.Defaults = new(true)
+	}
+
+	if policy.Enums == nil {
+		policy.Enums = new(true)
+	}
+
+	switch policy.Examples {
+	case YAMLCommentExamplesNone, YAMLCommentExamplesScalar, YAMLCommentExamplesAll:
+
+	default:
+		policy.Examples = YAMLCommentExamplesScalar
+	}
+
+	switch policy.ExampleFormat {
+	case YAMLCommentFormatInline, YAMLCommentFormatBlock:
+
+	default:
+		policy.ExampleFormat = YAMLCommentFormatBlock
+	}
+
+	switch policy.Spacing {
+	case YAMLCommentSpacingCompact, YAMLCommentSpacingFull:
+
+	default:
+		policy.Spacing = YAMLCommentSpacingCompact
+	}
+
+	return policy
+}
+
+// normalizeExampleMode validates and normalizes caller mode value.
+func normalizeExampleMode(mode ExampleMode) (ExampleMode, error) {
+	normalized := ExampleMode(strings.ToLower(strings.TrimSpace(string(mode))))
+	switch normalized {
+	case "":
+		return ExampleModeAll, nil
+
+	case ExampleModeAll, ExampleModeRequired:
+		return normalized, nil
+
+	default:
+		return "", fmt.Errorf("%w %q", ErrUnknownExampleMode, mode)
+	}
+}
+
+// normalizeExampleFormat validates and normalizes caller format value.
+func normalizeExampleFormat(format ExampleFormat) (ExampleFormat, error) {
+	normalized := ExampleFormat(strings.ToLower(strings.TrimSpace(string(format))))
+	switch normalized {
+	case "":
+		return ExampleFormatJSON, nil
+
+	case ExampleFormatJSON, ExampleFormatYAML:
+		return normalized, nil
+
+	default:
+		return "", fmt.Errorf("%w %q", ErrUnknownExampleFormat, format)
+	}
+}
+
+// cloneJSONValue deep-copies maps and slices used as generated payload values.
+func cloneJSONValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, item := range typed {
+			out[key] = cloneJSONValue(item)
+		}
+
+		return out
+
+	case []any:
+		out := make([]any, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, cloneJSONValue(item))
+		}
+
+		return out
+
+	default:
+		return typed
+	}
+}
+
+// marshalExampleJSON serializes example payload as JSON.
+func marshalExampleJSON(value any, options ExampleOptions) ([]byte, error) {
+	if options.JSONMinify {
+		return json.Marshal(value)
+	}
+
+	indent := strings.Repeat(" ", options.JSONIndent)
+	if options.JSONIndentType == ExampleIndentTypeTab {
+		indent = strings.Repeat("\t", options.JSONIndent)
+	}
+
+	var out bytes.Buffer
+
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", indent)
+
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+
+	return out.Bytes(), nil
+}
+
+// marshalExampleYAMLNode encodes a YAML document with the requested indentation.
+func marshalExampleYAMLNode(node *yaml.Node, indent int) ([]byte, error) {
+	document := &yaml.Node{
+		Kind:    yaml.DocumentNode,
+		Content: []*yaml.Node{node},
+	}
+
+	var out bytes.Buffer
+
+	encoder := yaml.NewEncoder(&out)
+	encoder.SetIndent(indent)
+
+	if err := encoder.Encode(document); err != nil {
+		return nil, err
+	}
+
+	if err := encoder.Close(); err != nil {
+		return nil, err
+	}
+
+	return out.Bytes(), nil
 }
 
 // yamlNodeValue decodes one emitted node for branch applicability checks.
@@ -471,6 +458,7 @@ func yamlNodeValue(node *yaml.Node) (any, bool) {
 	}
 
 	var value any
+
 	if err := node.Decode(&value); err != nil {
 		return nil, false
 	}
@@ -486,6 +474,7 @@ func reorderMappingNodeByEffectiveSchema(node *yaml.Node, properties map[string]
 
 	keyPositions := make(map[string]int, len(node.Content)/2)
 	keys := make([]string, 0, len(node.Content)/2)
+
 	for index := 0; index+1 < len(node.Content); index += 2 {
 		key := node.Content[index].Value
 		keyPositions[key] = index
@@ -498,6 +487,7 @@ func reorderMappingNodeByEffectiveSchema(node *yaml.Node, properties map[string]
 	}
 
 	orderedContent := make([]*yaml.Node, 0, len(node.Content))
+
 	for _, key := range orderedKeys {
 		pos, ok := keyPositions[key]
 		if !ok || pos+1 >= len(node.Content) {
@@ -515,15 +505,19 @@ func reorderMappingNodeByEffectiveSchema(node *yaml.Node, properties map[string]
 // sortKeysByEffectiveSchemaOrder sorts keys by effective x-order, then name.
 func sortKeysByEffectiveSchemaOrder(keys []string, properties map[string]effectiveSchema) []string {
 	type effectiveKeyOrder struct {
-		key      string
-		order    float64
-		hasOrder bool
+		key      string  // property name used to break ties
+		order    float64 // numeric x-order value
+		hasOrder bool    // explicit ordering takes precedence over unranked keys
 	}
 
 	list := make([]effectiveKeyOrder, 0, len(keys))
 	for _, key := range keys {
-		item := effectiveKeyOrder{key: key, order: math.MaxFloat64}
+		item := effectiveKeyOrder{
+			key:   key,
+			order: math.MaxFloat64,
+		}
 		property, ok := properties[key]
+
 		if ok {
 			if value, exists := property.annotation("x-order"); exists {
 				if order, valid := asNumber(value); valid {
@@ -532,6 +526,7 @@ func sortKeysByEffectiveSchemaOrder(keys []string, properties map[string]effecti
 				}
 			}
 		}
+
 		list = append(list, item)
 	}
 
@@ -540,9 +535,11 @@ func sortKeysByEffectiveSchemaOrder(keys []string, properties map[string]effecti
 		if left.hasOrder && right.hasOrder && left.order != right.order {
 			return left.order < right.order
 		}
+
 		if left.hasOrder != right.hasOrder {
 			return left.hasOrder
 		}
+
 		return left.key < right.key
 	})
 
@@ -550,15 +547,16 @@ func sortKeysByEffectiveSchemaOrder(keys []string, properties map[string]effecti
 	for _, item := range list {
 		out = append(out, item.key)
 	}
+
 	return out
 }
 
 // sortKeysBySchemaOrder sorts keys by `x-order`, then by key name.
 func sortKeysBySchemaOrder(keys []string, properties map[string]schemaValue) []string {
 	type keyOrder struct {
-		key      string
-		order    float64
-		hasOrder bool
+		key      string  // property name used to break ties
+		order    float64 // numeric x-order value
+		hasOrder bool    // explicit ordering takes precedence over unranked keys
 	}
 
 	list := make([]keyOrder, 0, len(keys))
@@ -658,6 +656,7 @@ func effectiveArrayItemSchemaAtValue(
 			if validateEffectiveInstance(view, branch, value, path) != nil {
 				continue
 			}
+
 			branchItem, branchFound := effectiveArrayItemSchemaAtEffective(branch, index, view)
 			if branchFound {
 				applicable = append(applicable, branchItem)
@@ -671,6 +670,7 @@ func effectiveArrayItemSchemaAtValue(
 			} else {
 				item = applicable[0]
 			}
+
 			found = true
 
 		case group.kind == schemaCompositionAnyOf && len(applicable) == len(group.branches) && len(applicable) > 1:
@@ -686,6 +686,7 @@ func effectiveArrayItemSchemaAtValue(
 			} else {
 				item = applicable[0]
 			}
+
 			found = true
 		}
 	}
@@ -703,18 +704,18 @@ func schemaKeyComment(schema schemaValue, policy YAMLCommentPolicy) string {
 		return ""
 	}
 
-	policy = normalizeYAMLCommentPolicy(policy)
-
 	title := ""
 	if *policy.Titles {
 		title = strings.TrimSpace(asString(schema.Object["title"]))
 	}
+
 	description := ""
 	if *policy.Descriptions {
 		description = strings.TrimSpace(asString(schema.Object["description"]))
 	}
 
 	baseComment := ""
+
 	switch {
 	case title == "" && description == "":
 		baseComment = ""
@@ -728,6 +729,7 @@ func schemaKeyComment(schema schemaValue, policy YAMLCommentPolicy) string {
 	default:
 		if title == description {
 			baseComment = normalizeYAMLComment(title, policy.Spacing)
+
 			break
 		}
 
@@ -738,6 +740,7 @@ func schemaKeyComment(schema schemaValue, policy YAMLCommentPolicy) string {
 	if baseComment != "" {
 		lines = append(lines, strings.Split(baseComment, "\n")...)
 	}
+
 	annotations := make([]string, 0, 6)
 
 	if value, ok := schema.Object["default"]; ok && *policy.Defaults {
@@ -749,18 +752,26 @@ func schemaKeyComment(schema schemaValue, policy YAMLCommentPolicy) string {
 			if policy.Examples == YAMLCommentExamplesScalar && !isScalarAnnotationValue(value) {
 				continue
 			}
+
 			if defaultValue, hasDefault := schema.Object["default"]; hasDefault && equalJSONValue(value, defaultValue) {
 				continue
 			}
 
 			appendYAMLCommentValue(&annotations, "Example:", value, policy.ExampleFormat)
+
 			break
 		}
 	}
 
 	if values := schemaEnumValues(schema.Object, policy); len(values) > 0 && *policy.Enums {
-		if policy.ExampleFormat == YAMLCommentFormatBlock && hasStructuredAnnotationValue(asSlice(schema.Object["enum"])) {
-			appendYAMLCommentValue(&annotations, "Allowed values:", asSlice(schema.Object["enum"]), policy.ExampleFormat)
+		if policy.ExampleFormat == YAMLCommentFormatBlock &&
+			hasStructuredAnnotationValue(asSlice(schema.Object["enum"])) {
+			appendYAMLCommentValue(
+				&annotations,
+				"Allowed values:",
+				asSlice(schema.Object["enum"]),
+				policy.ExampleFormat,
+			)
 		} else {
 			annotations = append(annotations, "Allowed values: "+strings.Join(values, ", "))
 		}
@@ -769,6 +780,7 @@ func schemaKeyComment(schema schemaValue, policy YAMLCommentPolicy) string {
 	if len(lines) > 0 && len(annotations) > 0 && policy.Spacing == YAMLCommentSpacingFull {
 		lines = append(lines, "#")
 	}
+
 	lines = append(lines, annotations...)
 
 	return normalizeYAMLComment(strings.Join(lines, "\n"), policy.Spacing)
@@ -791,6 +803,7 @@ func schemaKeyCommentEffective(schema effectiveSchema, policy YAMLCommentPolicy)
 			object[keyword] = value
 		}
 	}
+
 	if values, exists := schema.enumAnnotationForValue(); exists {
 		object["enum"] = values
 	}
@@ -820,8 +833,10 @@ func appendYAMLCommentValue(lines *[]string, label string, value any, format YAM
 	if formatted == "" {
 		return
 	}
+
 	if !strings.Contains(formatted, "\n") {
 		*lines = append(*lines, label+" "+formatted)
+
 		return
 	}
 
@@ -860,8 +875,10 @@ func isScalarAnnotationValue(value any) bool {
 	switch value.(type) {
 	case bool, string:
 		return true
+
 	default:
 		_, ok := asNumber(value)
+
 		return ok
 	}
 }
@@ -888,6 +905,7 @@ func normalizeInlineCommentValue(value any) string {
 		if typed == "" {
 			return `""`
 		}
+
 		return normalizeInlineWhitespace(typed)
 
 	default:
@@ -905,6 +923,7 @@ func normalizeInlineWhitespace(value string) string {
 	value = strings.ReplaceAll(value, "\r", " ")
 	value = strings.ReplaceAll(value, "\n", " ")
 	value = strings.Join(strings.Fields(value), " ")
+
 	return strings.TrimSpace(value)
 }
 
@@ -912,6 +931,7 @@ func normalizeInlineWhitespace(value string) string {
 func normalizeYAMLComment(comment string, spacing YAMLCommentSpacing) string {
 	lines := strings.Split(comment, "\n")
 	start := 0
+
 	for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
 		start++
 	}
@@ -1009,25 +1029,37 @@ func yamlNodeForValue(value any) (*yaml.Node, error) {
 		return yamlScalarNode("!!float", strconv.FormatFloat(typed, 'g', -1, 64)), nil
 
 	case map[string]any:
-		node := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		node := &yaml.Node{
+			Kind: yaml.MappingNode,
+			Tag:  "!!map",
+		}
+
 		for _, key := range sortedKeys(typed) {
 			valueNode, err := yamlNodeForValue(typed[key])
 			if err != nil {
 				return nil, err
 			}
+
 			node.Content = append(node.Content, yamlScalarNode("!!str", key), valueNode)
 		}
+
 		return node, nil
 
 	case []any:
-		node := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		node := &yaml.Node{
+			Kind: yaml.SequenceNode,
+			Tag:  "!!seq",
+		}
+
 		for _, item := range typed {
 			valueNode, err := yamlNodeForValue(item)
 			if err != nil {
 				return nil, err
 			}
+
 			node.Content = append(node.Content, valueNode)
 		}
+
 		return node, nil
 
 	default:
@@ -1035,10 +1067,13 @@ func yamlNodeForValue(value any) (*yaml.Node, error) {
 		if err != nil {
 			return nil, err
 		}
+
 		var normalized any
+
 		if err := decodeJSONWithNumbers(data, &normalized); err != nil {
 			return nil, err
 		}
+
 		return yamlNodeForValue(normalized)
 	}
 }

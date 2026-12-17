@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -10,7 +10,9 @@ import "errors"
 var errMod2DocRequiresMod2Schema = errors.New("mod2doc requires mod2schema in the same build document")
 
 // errModuleExampleRequiresMod2Schema rejects example stages without a source target.
-var errModuleExampleRequiresMod2Schema = errors.New("mod2json and mod2yaml require mod2schema in the same build document")
+var errModuleExampleRequiresMod2Schema = errors.New(
+	"mod2json and mod2yaml require mod2schema in the same build document",
+)
 
 // errDuplicateBuildDefaults rejects ambiguous global settings before execution.
 var errDuplicateBuildDefaults = errors.New("config contains more than one defaults document")

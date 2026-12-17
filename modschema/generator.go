@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package modschema
 
@@ -8,73 +8,67 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+
+	"github.com/woozymasta/schemadoc/goschema"
+	"github.com/woozymasta/schemadoc/internal/typegen"
 )
 
-// Generator reuses prepared temporary helper modules until Close.
-// Calls to Generate and Close are serialized. Its zero value is ready for use.
-// Target module dependencies and replacement directives must remain unchanged during its lifetime.
-// Close permanently ends the generator's session.
-type Generator struct {
-	workspaces map[workspaceKey]*schemaWorkspace // Owns prepared temporary helper modules.
-	mu         contextGate                       // Serializes requests while allowing cancelled waiters to return.
-	closed     bool                              // Prevents reuse after cleanup.
+const (
+	// CommentModeRaw preserves comments from Go source.
+	CommentModeRaw CommentMode = "raw"
+	// CommentModePlain renders Go doc comments as canonical plain text.
+	CommentModePlain CommentMode = "plain"
+)
+
+// CommentMode selects how Go comments become schema descriptions.
+type CommentMode string
+
+// Source selects the module and package to inspect for one schema.
+type Source struct {
+	// Options specifies the root type and schema generation policy.
+	goschema.Options
+
+	// Module is a local directory (default ".") or a versioned module path.
+	Module string
+
+	// Package is the import path of the target package. The default is the module root.
+	Package string
+
+	// Comments selects raw or plain Go documentation. The default is raw.
+	Comments CommentMode
 }
 
-// workspaceKey isolates helper module semantics from request-level options.
-type workspaceKey struct {
-	target            resolvedTarget // Includes source, module path/directory/version and package.
-	jsonSchemaVersion string         // Effective reflection dependency version.
-}
-
-// schemaWorkspace owns one prepared helper module and its resolved target.
-type schemaWorkspace struct {
-	dir     string         // Temporary directory owned by the generator.
-	target  resolvedTarget // Includes the source directory resolved for remote modules.
-	invalid bool           // Prevents reuse if cancellation cleanup could not remove this workspace.
-}
-
-// NewGenerator creates a reusable schema generation session.
-func NewGenerator() *Generator {
-	return &Generator{}
-}
-
-// Generate reflects one type, reusing module setup for compatible requests.
-func (generator *Generator) Generate(options Options) ([]byte, string, error) {
-	return generator.GenerateContext(context.Background(), options)
-}
-
-// GenerateContext reflects one type with cancellable setup, execution, and session waiting.
+// Generator caches immutable package snapshots until Reset.
 //
-// Cancellation removes the affected workspace; other prepared workspaces remain reusable.
-// Failed removals remain owned for cleanup retries by Close.
-// See [GenerateContext] for cancellation errors and subprocess lifecycle limits.
-func (generator *Generator) GenerateContext(ctx context.Context, options Options) (schemaBytes []byte, sourcePath string, err error) {
+// Its zero value is ready for use.
+// Call Reset after changing source files, dependencies or build settings.
+type Generator struct {
+	packages map[resolvedTarget]*typegen.Source // Shared syntax and type information, independent of output options.
+	mu       contextGate                        // Serializes loads and lets waiting requests cancel.
+}
+
+// Generate builds one schema without executing target package initializers.
+//
+//nolint:gocritic // Preserve the public value API and isolate caller options.
+func (generator *Generator) Generate(ctx context.Context, source Source) ([]byte, string, error) {
 	if err := generator.mu.lock(ctx); err != nil {
 		return nil, "", err
 	}
+
 	defer generator.mu.unlock()
 
-	if generator.closed {
-		return nil, "", ErrGeneratorClosed
+	if source.Comments != "" && source.Comments != CommentModeRaw && source.Comments != CommentModePlain {
+		return nil, "", fmt.Errorf("%w %q: expected raw or plain", ErrInvalidCommentMode, source.Comments)
 	}
 
-	options = NormalizeOptions(options)
+	typegen.NormalizeOptions(&source.Options)
 
-	if err := validateCommentMode(options.Comments); err != nil {
+	if err := typegen.ValidateOptions(&source.Options); err != nil {
 		return nil, "", err
 	}
 
-	if err := validateTypeNamerMode(options.TypeNamer); err != nil {
-		return nil, "", err
-	}
-
-	if err := validateRootID(options.RootID); err != nil {
-		return nil, "", err
-	}
-
-	target, err := resolveTarget(options)
+	target, err := resolveTarget(&source)
 	if err != nil {
 		return nil, "", err
 	}
@@ -85,167 +79,40 @@ func (generator *Generator) GenerateContext(ctx context.Context, options Options
 			return nil, "", fmt.Errorf("resolve canonical module directory: %w", err)
 		}
 
-		target.ModuleDir = filepath.ToSlash(dir)
+		target.ModuleDir = dir
 	}
 
-	version, customVersion := resolveJSONSchemaVersion(options.JSONSchemaVersion)
-	key := workspaceKey{target: target, jsonSchemaVersion: version}
-	workspace := generator.workspaces[key]
-	defer func() {
-		if ctx.Err() == nil {
-			return
-		}
-
-		schemaBytes, sourcePath = nil, ""
-		err = errors.Join(err, ctx.Err())
-
-		if workspace != nil {
-			err = errors.Join(err, generator.discardWorkspace(key, workspace))
-		}
-	}()
-
-	if workspace != nil && workspace.invalid {
-		if err := generator.discardWorkspace(key, workspace); err != nil {
-			return nil, "", err
-		}
-
-		workspace = nil
-	}
-
-	if workspace == nil {
-		if err := ensureGoToolchain(); err != nil {
-			return nil, "", err
-		}
-
-		if !customVersion {
-			if err := ensureGoVersionAtLeast(ctx, schemaGeneratorMinGoVersion); err != nil {
-				return nil, "", err
-			}
-		}
-
-		workspace, err = prepareSchemaWorkspace(ctx, target, version, options)
+	src := generator.packages[target]
+	if src == nil {
+		src, err = loadSource(ctx, target)
 		if err != nil {
-			return nil, "", err
+			return nil, "", errors.Join(err, ctx.Err())
 		}
 
-		if generator.workspaces == nil {
-			generator.workspaces = make(map[workspaceKey]*schemaWorkspace)
+		if generator.packages == nil {
+			generator.packages = make(map[resolvedTarget]*typegen.Source)
 		}
 
-		generator.workspaces[key] = workspace
-	} else if err := workspace.writeProgram(options); err != nil {
-		return nil, "", err
+		generator.packages[target] = src
 	}
 
-	data, err := runSchemaGeneratorProgram(ctx, workspace.dir)
-	if err != nil {
-		return nil, "", err
+	// Comment rendering varies by request. Keep the cached indexes immutable.
+	snapshot := *src
+	snapshot.PlainComments = source.Comments == CommentModePlain
+
+	data, err := typegen.BuildSchema(ctx, &snapshot, &source.Options)
+	if err != nil || ctx.Err() != nil {
+		return nil, "", errors.Join(err, ctx.Err())
 	}
 
-	source := fmt.Sprintf("module:%s.%s", target.PackagePath, options.Type)
-	return data, source, nil
+	return data, "module:" + src.Path() + "." + source.Type, nil
 }
 
-// Close removes all owned workspaces. Repeated calls are safe;
-// failed removals are retried on the next call, even though no further generation is allowed.
-func (generator *Generator) Close() error {
-	if err := generator.mu.lock(context.Background()); err != nil {
-		return err
-	}
+// Reset waits for any active request and drops cached package snapshots.
+// The next request reloads source files and their dependencies.
+func (generator *Generator) Reset() {
+	generator.mu.channel() <- struct{}{}
 	defer generator.mu.unlock()
-	generator.closed = true
-	var cleanupErrors []error
 
-	for key, workspace := range generator.workspaces {
-		if err := os.RemoveAll(workspace.dir); err != nil {
-			cleanupErrors = append(cleanupErrors, fmt.Errorf("remove schema workspace %q: %w", workspace.dir, err))
-			continue
-		}
-
-		delete(generator.workspaces, key)
-	}
-
-	return errors.Join(cleanupErrors...)
-}
-
-// discardWorkspace keeps failed removals owned but ineligible for later reflection.
-func (generator *Generator) discardWorkspace(key workspaceKey, workspace *schemaWorkspace) error {
-	workspace.invalid = true
-
-	if err := os.RemoveAll(workspace.dir); err != nil {
-		return fmt.Errorf("remove cancelled schema workspace %q: %w", workspace.dir, err)
-	}
-
-	delete(generator.workspaces, key)
-	return nil
-}
-
-// prepareSchemaWorkspace completes dependency setup before transferring ownership.
-func prepareSchemaWorkspace(ctx context.Context, target resolvedTarget, version string, options Options) (_ *schemaWorkspace, err error) {
-	dir, err := createSchemaGeneratorDir()
-	if err != nil {
-		return nil, err
-	}
-
-	defer func() {
-		if err != nil {
-			if cleanupErr := os.RemoveAll(dir); cleanupErr != nil {
-				err = errors.Join(err, fmt.Errorf("remove incomplete schema workspace %q: %w", dir, cleanupErr))
-			}
-		}
-	}()
-
-	if err := initSchemaGeneratorWorkspace(ctx, dir, target, version); err != nil {
-		return nil, err
-	}
-
-	if err := downloadSchemaGeneratorDependencies(ctx, dir); err != nil {
-		return nil, err
-	}
-
-	if err := ensureImportableTargetPackage(ctx, dir, target); err != nil {
-		return nil, err
-	}
-
-	if target.Source == moduleSourceRemote {
-		if err := preloadRemoteModule(ctx, dir, target); err != nil {
-			return nil, err
-		}
-
-		target.ModuleDir, err = moduleDirFromHelperWorkspace(ctx, dir, target.ModulePath)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	workspace := &schemaWorkspace{dir: dir, target: target}
-
-	if err := workspace.writeProgram(options); err != nil {
-		return nil, err
-	}
-
-	if err := prepareSchemaGeneratorDependencies(ctx, dir); err != nil {
-		return nil, err
-	}
-
-	return workspace, nil
-}
-
-// writeProgram replaces request-specific source while helper imports stay fixed.
-func (workspace *schemaWorkspace) writeProgram(options Options) error {
-	source, err := renderProgramSource(templateData{
-		PackagePath: workspace.target.PackagePath,
-		TypeName:    options.Type,
-		ModulePath:  workspace.target.ModulePath,
-		ModuleDir:   workspace.target.ModuleDir,
-		KeyNamer:    options.KeyNamer,
-		RootID:      options.RootID,
-		Comments:    options.Comments,
-		TypeNamer:   options.TypeNamer,
-	})
-	if err != nil {
-		return err
-	}
-
-	return writeSchemaGeneratorProgram(workspace.dir, source)
+	generator.packages = nil
 }

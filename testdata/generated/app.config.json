@@ -1,7 +1,7 @@
 {
   "advanced": {
     "circuit_breaker": false,
-    "cooldown": 0,
+    "cooldown": 45000000000,
     "metadata": {
       "example": {
         "example": "<string>"
@@ -33,7 +33,7 @@
   },
   "base_window": {
     "end": 0,
-    "retry_delay": 0,
+    "retry_delay": 500000000,
     "start": 0
   },
   "bucket_groups": {
@@ -195,7 +195,7 @@
   "queues": {
     "example": {
       "batch_size": 100,
-      "visibility_timeout": 0,
+      "visibility_timeout": 30000000000,
       "workers": 4
     }
   },
@@ -279,7 +279,7 @@
     },
     "maintenance_window": {
       "end": 0,
-      "retry_delay": 0,
+      "retry_delay": 500000000,
       "start": 0
     },
     "ports": {
@@ -293,7 +293,7 @@
         "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
       ],
       "enabled": true,
-      "handshake_timeout": 0,
+      "handshake_timeout": 5000000000,
       "min_version": "1.2"
     }
   }

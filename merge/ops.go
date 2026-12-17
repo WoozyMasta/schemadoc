@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package merge
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 )
 
 // normalizeAction validates and applies defaults to one action.
 func normalizeAction(index int, action Action) (Action, error) {
-	action.Type = firstNonEmpty(strings.TrimSpace(action.Type), NodeOpReplace)
+	action.Type = operation(action.Type, NodeOpReplace)
 	action.SourcePath = strings.TrimSpace(action.SourcePath)
 	action.SourcePointer = strings.TrimSpace(action.SourcePointer)
 	action.TargetPointer = strings.TrimSpace(action.TargetPointer)
-	action.ObjectOp = firstNonEmpty(strings.TrimSpace(action.ObjectOp), ObjectOpMerge)
-	action.ArrayOp = firstNonEmpty(strings.TrimSpace(action.ArrayOp), ArrayOpReplace)
+	action.ObjectOp = operation(action.ObjectOp, ObjectOpMerge)
+	action.ArrayOp = operation(action.ArrayOp, ArrayOpReplace)
 
 	if action.Source == nil && action.SourcePath == "" {
 		return Action{}, fmt.Errorf("action[%d]: source path or source value is required", index)
@@ -46,41 +47,38 @@ func normalizeAction(index int, action Action) (Action, error) {
 }
 
 // validateArrayOp validates supported array mode value.
-func validateArrayOp(mode string) error {
+func validateArrayOp(mode ArrayOp) error {
 	switch mode {
 	case ArrayOpReplace, ArrayOpAppend, ArrayOpAppendUnique:
 		return nil
+
 	default:
 		return fmt.Errorf("unsupported array merge mode %q", mode)
 	}
 }
 
 // validateNodeOp validates supported node operation value.
-func validateNodeOp(operation string) error {
+func validateNodeOp(operation NodeOp) error {
 	switch operation {
 	case NodeOpReplace, NodeOpMerge, NodeOpMergeDefs:
 		return nil
+
 	default:
 		return fmt.Errorf("unsupported node operation %q", operation)
 	}
 }
 
-// firstNonEmpty returns first non-empty value.
-func firstNonEmpty(values ...string) string {
-	for index := range values {
-		if strings.TrimSpace(values[index]) != "" {
-			return values[index]
-		}
-	}
-
-	return ""
+// operation trims configuration input and applies the default for an empty mode.
+func operation[T ~string](value, fallback T) T {
+	return cmp.Or(T(strings.TrimSpace(string(value))), fallback)
 }
 
 // validateObjectOp validates supported object mode value.
-func validateObjectOp(mode string) error {
+func validateObjectOp(mode ObjectOp) error {
 	switch mode {
 	case ObjectOpMerge, ObjectOpReplace:
 		return nil
+
 	default:
 		return fmt.Errorf("unsupported object merge mode %q", mode)
 	}

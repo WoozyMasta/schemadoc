@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -10,29 +10,34 @@ import (
 	"unicode"
 )
 
+const (
+	// schemaPathProperty identifies an object member by its literal name.
+	schemaPathProperty schemaPathSegmentKind = iota + 1
+	// schemaPathArrayItem marks an array element independently of its index.
+	schemaPathArrayItem
+)
+
 // schemaPathSegmentKind distinguishes semantic path segments that may have the
 // same textual representation.
 type schemaPathSegmentKind uint8
 
-const (
-	schemaPathProperty schemaPathSegmentKind = iota + 1
-	schemaPathArrayItem
-)
-
 // schemaPath is a root-relative path represented as semantic segments.
 type schemaPath struct {
-	segments []schemaPathSegment
+	segments []schemaPathSegment // ordered steps from the schema root
 }
 
 // schemaPathSegment is one semantic component of a schema path.
 type schemaPathSegment struct {
-	value string
-	kind  schemaPathSegmentKind
+	value string                // literal property name, including any punctuation
+	kind  schemaPathSegmentKind // distinguishes property access from an array step
 }
 
 // appendProperty returns a path extended with one property name.
 func (path schemaPath) appendProperty(name string) schemaPath {
-	return path.append(schemaPathSegment{kind: schemaPathProperty, value: name})
+	return path.append(schemaPathSegment{
+		kind:  schemaPathProperty,
+		value: name,
+	})
 }
 
 // appendArrayItem returns a path extended with an array item marker.
@@ -44,6 +49,7 @@ func (path schemaPath) appendArrayItem() schemaPath {
 func (path schemaPath) append(segment schemaPathSegment) schemaPath {
 	segments := make([]schemaPathSegment, len(path.segments), len(path.segments)+1)
 	copy(segments, path.segments)
+
 	segments = append(segments, segment)
 
 	return schemaPath{segments: segments}
@@ -57,6 +63,7 @@ func (path schemaPath) equal(other schemaPath) bool {
 // key returns an unambiguous identity key for maps and sets.
 func (path schemaPath) key() string {
 	var builder strings.Builder
+
 	for _, segment := range path.segments {
 		writeSchemaPathKey(&builder, segment)
 	}
@@ -64,19 +71,10 @@ func (path schemaPath) key() string {
 	return builder.String()
 }
 
-// writeSchemaPathKey appends one segment to an unambiguous path key.
-func writeSchemaPathKey(builder *strings.Builder, segment schemaPathSegment) {
-	builder.WriteByte(byte(segment.kind))
-	builder.WriteByte(':')
-	builder.WriteString(strconv.Itoa(len(segment.value)))
-	builder.WriteByte(':')
-	builder.WriteString(segment.value)
-	builder.WriteByte(';')
-}
-
 // display converts a structured path to a readable, non-authoritative form.
 func (path schemaPath) display() string {
 	var builder strings.Builder
+
 	for index, segment := range path.segments {
 		builder.WriteString(path.segmentSeparator(index))
 		builder.WriteString(segment.display())
@@ -87,8 +85,9 @@ func (path schemaPath) display() string {
 
 // segmentSeparator returns the presentation separator before one segment.
 func (path schemaPath) segmentSeparator(index int) string {
-	if index == 0 || (path.segments[index].kind == schemaPathProperty &&
-		!isSimpleSchemaPathProperty(path.segments[index].value)) {
+	if index == 0 ||
+		(path.segments[index].kind == schemaPathProperty &&
+			!isSimpleSchemaPathProperty(path.segments[index].value)) {
 		return ""
 	}
 
@@ -106,6 +105,16 @@ func (segment schemaPathSegment) display() string {
 	}
 
 	return "[" + strconv.Quote(segment.value) + "]"
+}
+
+// writeSchemaPathKey appends one segment to an unambiguous path key.
+func writeSchemaPathKey(builder *strings.Builder, segment schemaPathSegment) {
+	builder.WriteByte(byte(segment.kind))
+	builder.WriteByte(':')
+	builder.WriteString(strconv.Itoa(len(segment.value)))
+	builder.WriteByte(':')
+	builder.WriteString(segment.value)
+	builder.WriteByte(';')
 }
 
 // isSimpleSchemaPathProperty reports whether dot notation is unambiguous.

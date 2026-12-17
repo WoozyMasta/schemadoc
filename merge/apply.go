@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package merge
 
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/woozymasta/schemadoc/internal/schemacodec"
 )
 
 // cloneNode deep-copies dynamic node tree.
@@ -16,7 +18,7 @@ func cloneNode(node any) (any, error) {
 		return nil, fmt.Errorf("clone encode: %w", err)
 	}
 
-	cloned, err := decodeJSON(raw)
+	cloned, err := schemacodec.DecodeJSON(raw)
 	if err != nil {
 		return nil, fmt.Errorf("clone decode: %w", err)
 	}
@@ -27,8 +29,8 @@ func cloneNode(node any) (any, error) {
 // mergeObjects recursively merges source object into destination object.
 func mergeObjects(
 	destination, source map[string]any,
-	arrayMode string,
-	objectMode string,
+	arrayMode ArrayOp,
+	objectMode ObjectOp,
 ) error {
 	for key, sourceValue := range source {
 		destinationValue, exists := destination[key]
@@ -39,6 +41,7 @@ func mergeObjects(
 			}
 
 			destination[key] = cloned
+
 			continue
 		}
 
@@ -52,6 +55,7 @@ func mergeObjects(
 				}
 
 				destination[key] = cloned
+
 				continue
 			}
 
@@ -63,6 +67,7 @@ func mergeObjects(
 				}
 
 				destination[key] = cloned
+
 			case ObjectOpMerge:
 				if err := mergeObjects(
 					destinationTyped,
@@ -72,9 +77,11 @@ func mergeObjects(
 				); err != nil {
 					return err
 				}
+
 			default:
 				return fmt.Errorf("unsupported object merge mode %q", objectMode)
 			}
+
 		case []any:
 			destinationSlice, ok := destinationValue.([]any)
 			if !ok {
@@ -84,6 +91,7 @@ func mergeObjects(
 				}
 
 				destination[key] = cloned
+
 				continue
 			}
 
@@ -93,6 +101,7 @@ func mergeObjects(
 			}
 
 			destination[key] = mergedSlice
+
 		default:
 			cloned, err := cloneNode(sourceValue)
 			if err != nil {
@@ -107,7 +116,7 @@ func mergeObjects(
 }
 
 // mergeArrays merges source and destination arrays by selected mode.
-func mergeArrays(destination, source []any, mode string) ([]any, error) {
+func mergeArrays(destination, source []any, mode ArrayOp) ([]any, error) {
 	switch mode {
 	case ArrayOpReplace, "":
 		cloned, err := cloneNode(source)
@@ -121,9 +130,11 @@ func mergeArrays(destination, source []any, mode string) ([]any, error) {
 		}
 
 		return result, nil
+
 	case ArrayOpAppend:
 		result := make([]any, 0, len(destination)+len(source))
 		result = append(result, destination...)
+
 		for _, item := range source {
 			cloned, err := cloneNode(item)
 			if err != nil {
@@ -134,10 +145,12 @@ func mergeArrays(destination, source []any, mode string) ([]any, error) {
 		}
 
 		return result, nil
+
 	case ArrayOpAppendUnique:
 		result := make([]any, 0, len(destination)+len(source))
 		result = append(result, destination...)
 		seen := make(map[string]struct{}, len(result))
+
 		for _, item := range result {
 			key, err := uniqueNodeKey(item)
 			if err != nil {
@@ -167,6 +180,7 @@ func mergeArrays(destination, source []any, mode string) ([]any, error) {
 		}
 
 		return result, nil
+
 	default:
 		return nil, fmt.Errorf("unsupported array merge mode %q", mode)
 	}
@@ -187,10 +201,13 @@ func applyAction(root *any, action Action, loader SourceLoader) error {
 	switch action.Type {
 	case NodeOpReplace:
 		return applyReplace(root, action, loader)
+
 	case NodeOpMerge:
 		return applyMerge(root, action, loader)
+
 	case NodeOpMergeDefs:
 		return applyMergeDefs(root, action, loader)
+
 	default:
 		return fmt.Errorf("unsupported operation kind %q", action.Type)
 	}
@@ -222,6 +239,7 @@ func applyReplace(root *any, action Action, loader SourceLoader) error {
 // applyMerge applies deep merge action.
 func applyMerge(root *any, action Action, loader SourceLoader) error {
 	targetPointer := normalizeTargetPointer(action.TargetPointer)
+
 	sourceNode, err := resolveSourceNode(action, loader)
 	if err != nil {
 		return fmt.Errorf("merge %q: %w", targetPointer, err)
@@ -282,6 +300,7 @@ func applyMerge(root *any, action Action, loader SourceLoader) error {
 // applyMergeDefs merges source object fields into target defs object.
 func applyMergeDefs(root *any, action Action, loader SourceLoader) error {
 	targetPointer := normalizeDefsTargetPointer(action.TargetPointer)
+
 	sourceNode, err := resolveSourceNode(action, loader)
 	if err != nil {
 		return fmt.Errorf("merge-defs %q: %w", targetPointer, err)
@@ -350,9 +369,5 @@ func resolveSourceRoot(action Action, loader SourceLoader) (any, error) {
 		return action.Source, nil
 	}
 
-	if loader == nil {
-		loader = FileLoader{}
-	}
-
-	return loader.Load(action.SourcePath)
+	return loader.load(action.SourcePath)
 }

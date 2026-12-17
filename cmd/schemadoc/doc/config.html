@@ -201,7 +201,7 @@
 <section class="panel">
       <dl class="meta">
 <dt>Source file</dt>
-<dd><a href="https://github.com/woozymasta/schemadoc/blob/HEAD/cmd/schemadoc/buildcfg/model.go"><code>cmd/schemadoc/buildcfg/model.go</code></a></dd>
+<dd><a href="https://github.com/woozymasta/schemadoc/blob/HEAD/cmd/schemadoc/internal/buildcfg/model.go"><code>cmd/schemadoc/internal/buildcfg/model.go</code></a></dd>
 <dt>Source URL</dt>
         <dd><a href="https://raw.githubusercontent.com/woozymasta/schemadoc/HEAD/cmd/schemadoc/doc/config.schema.json">Raw schema URL</a></dd>
 <dt>Schema identifier</dt>
@@ -288,7 +288,7 @@
 <article class="card">
         <h3 id="configmod2schemastage">Config.Mod2SchemaStage</h3>
         <p><strong>Key:</strong> <code>mod2schema</code></p>
-<p>Mod2Schema reflects one Go type into JSON Schema and writes result to <code>schema</code>.</p>
+<p>Mod2Schema generates JSON Schema from a Go type and writes it to <code>schema</code>.</p>
 <p>When declared, this stage always runs first. Use it when schema must be generated from source code before merge/export stages.</p>
 <ul class="attr-list">
 <li><strong>Required:</strong> no</li>
@@ -374,7 +374,7 @@
 <div class="card">
         <ul class="attr-list">
 <li><strong>Type:</strong> <code>object</code></li>
-<li><strong>Properties:</strong> 9</li>
+<li><strong>Properties:</strong> 10</li>
 <li><strong>Additional properties:</strong> boolean schema=false</li>
 </ul>
       </div>
@@ -382,7 +382,7 @@
         <h3 id="mod2schemastagemodule">Mod2SchemaStage.module</h3>
         <p><strong>Key:</strong> <code>module</code></p>
 <p><strong>Path:</strong> <a href="#configmod2schemastage"><code>mod2schema</code></a>.<code>module</code></p>
-<p>Module selects reflection source.</p>
+<p>Module selects a Go module.</p>
 <p>Local mode: existing directory on disk with go.mod. Remote mode: module path with explicit version suffix (<code>@vX.Y.Z</code> or <code>@latest</code>).</p>
 <ul class="attr-list">
 <li><strong>Type:</strong> <code>string</code></li>
@@ -407,7 +407,7 @@
         <h3 id="mod2schemastagetype">Mod2SchemaStage.type</h3>
         <p><strong>Key:</strong> <code>type</code></p>
 <p><strong>Path:</strong> <a href="#configmod2schemastage"><code>mod2schema</code></a>.<code>type</code></p>
-<p>Type is root Go type name to reflect into schema.</p>
+<p>Type names the root Go type.</p>
 <ul class="attr-list">
 <li><strong>Type:</strong> <code>string</code></li>
 <li><strong>Required:</strong> yes</li>
@@ -462,14 +462,15 @@
 </ul>
 </article>
 <article class="card">
-        <h3 id="mod2schemastagejsonschema_version">Mod2SchemaStage.jsonschema_version</h3>
-        <p><strong>Key:</strong> <code>jsonschema_version</code></p>
-<p><strong>Path:</strong> <a href="#configmod2schemastage"><code>mod2schema</code></a>.<code>jsonschema_version</code></p>
-<p>JSONSchemaVersion overrides the pinned github.com/invopop/jsonschema helper version. The sibling mod2doc stage inherits this version and all source/reflection settings.</p>
+        <h3 id="mod2schemastagetags">Mod2SchemaStage.tags</h3>
+        <p><strong>Key:</strong> <code>tags</code></p>
+<p><strong>Path:</strong> <a href="#configmod2schemastage"><code>mod2schema</code></a>.<code>tags</code></p>
+<p>Tags selects the schema tag syntax inherited by mod2doc.</p>
 <ul class="attr-list">
 <li><strong>Type:</strong> <code>string</code></li>
 <li><strong>Required:</strong> no</li>
-<li><strong>Examples:</strong> <code>v0.14.0</code></li>
+<li><strong>Default:</strong> <code>compact</code></li>
+<li><strong>Enum:</strong> <code>compact</code>, <code>separate</code>, <code>description</code></li>
 </ul>
 </article>
 <article class="card">
@@ -483,6 +484,18 @@
 <li><strong>Required:</strong> no</li>
 <li><strong>Default:</strong> <code>package</code></li>
 <li><strong>Enum:</strong> <code>package</code>, <code>full</code></li>
+</ul>
+</article>
+<article class="card">
+        <h3 id="mod2schemastageexamples">Mod2SchemaStage.examples</h3>
+        <p><strong>Key:</strong> <code>examples</code></p>
+<p><strong>Path:</strong> <a href="#configmod2schemastage"><code>mod2schema</code></a>.<code>examples</code></p>
+<p>Examples points to a JSON or YAML mapping from Definition.property to a single sample value.</p>
+<ul class="attr-list">
+<li><strong>Type:</strong> <code>string</code></li>
+<li><strong>Required:</strong> no</li>
+<li><strong>Examples:</strong> <code>examples.yaml</code></li>
+<li><strong>Constraints:</strong> <code>minLength=1</code></li>
 </ul>
 </article>
 </div>
@@ -760,7 +773,7 @@
         <h3 id="mod2docstagecomments">Mod2DocStage.comments</h3>
         <p><strong>Key:</strong> <code>comments</code></p>
 <p><strong>Path:</strong> <a href="#configmod2docstage"><code>mod2doc</code></a>.<code>comments</code></p>
-<p>Comments selects Go comment normalization independently of mod2schema.comments. Empty means raw; source and other reflection settings come from mod2schema.</p>
+<p>Comments selects Go comment normalization independently of mod2schema.comments. Empty means raw; source and other source analysis settings come from mod2schema.</p>
 <ul class="attr-list">
 <li><strong>Type:</strong> <code>string</code></li>
 <li><strong>Required:</strong> no</li>
@@ -811,7 +824,7 @@
 <li><a href="#configschema2docstage"><code>schema2doc</code></a>.<a href="#schema2docstageyamloutputoptions"><code>yaml</code></a>.<code>comments</code></li>
 <li><a href="#configschema2yamlstage"><code>schema2yaml</code></a>.<a href="#schema2yamlstageyamloutputoptions"><code>yaml</code></a>.<code>comments</code></li>
 </ul>
-<p>Comments configures schema-driven comments above YAML keys.</p>
+<p>Comments configures annotations above YAML keys. Use false to disable all annotations.</p>
 <ul class="attr-list">
 <li><strong>Required:</strong> no</li>
 <li><strong>Reference:</strong> <a href="#yamlcommentoptions"><code>YAMLCommentOptions</code></a> (<code>#/$defs/YAMLCommentOptions</code>)</li>
@@ -946,11 +959,10 @@
 <li><a href="#configschema2docstage"><code>schema2doc</code></a>.<a href="#schema2docstageyamloutputoptions"><code>yaml</code></a>.<a href="#yamloutputoptionsyamlcommentoptions"><code>comments</code></a>.<code>spacing</code></li>
 <li><a href="#configschema2yamlstage"><code>schema2yaml</code></a>.<a href="#schema2yamlstageyamloutputoptions"><code>yaml</code></a>.<a href="#yamloutputoptionsyamlcommentoptions"><code>comments</code></a>.<code>spacing</code></li>
 </ul>
-<p>Spacing selects compact or paragraph-preserving annotation comments.</p>
+<p>Spacing defaults to full for mod2yaml and compact for schema2yaml.</p>
 <ul class="attr-list">
 <li><strong>Type:</strong> <code>string</code></li>
 <li><strong>Required:</strong> no</li>
-<li><strong>Default:</strong> <code>compact</code></li>
 <li><strong>Enum:</strong> <code>compact</code>, <code>full</code></li>
 </ul>
 </article>
@@ -1026,7 +1038,7 @@
 <div class="card">
         <ul class="attr-list">
 <li><strong>Type:</strong> <code>object</code></li>
-<li><strong>Properties:</strong> 4</li>
+<li><strong>Properties:</strong> 5</li>
 <li><strong>Additional properties:</strong> boolean schema=false</li>
 </ul>
       </div>
@@ -1062,6 +1074,18 @@
 <ul class="attr-list">
 <li><strong>Required:</strong> no</li>
 <li><strong>Reference:</strong> <a href="#yamloutputoptions"><code>YAMLOutputOptions</code></a> (<code>#/$defs/YAMLOutputOptions</code>)</li>
+</ul>
+</article>
+<article class="card">
+        <h3 id="mod2yamlstagesource_raw_path">Mod2YAMLStage.source_raw_path</h3>
+        <p><strong>Key:</strong> <code>source_raw_path</code></p>
+<p><strong>Path:</strong> <a href="#configmod2yamlstage"><code>mod2yaml</code></a>.<code>source_raw_path</code></p>
+<p>SourceRawPath sets the schema URL in the YAML language server comment. Without it, schema2yaml infers the location and mod2yaml omits the comment.</p>
+<ul class="attr-list">
+<li><strong>Type:</strong> <code>string</code></li>
+<li><strong>Required:</strong> no</li>
+<li><strong>Examples:</strong> <code>https://example.com/schema.json</code></li>
+<li><strong>Format:</strong> <code>uri</code></li>
 </ul>
 </article>
 <article class="card">
@@ -1563,7 +1587,7 @@
 <div class="card">
         <ul class="attr-list">
 <li><strong>Type:</strong> <code>object</code></li>
-<li><strong>Properties:</strong> 3</li>
+<li><strong>Properties:</strong> 4</li>
 <li><strong>Additional properties:</strong> boolean schema=false</li>
 </ul>
       </div>
@@ -1601,6 +1625,18 @@
 <li><strong>Reference:</strong> <a href="#yamloutputoptions"><code>YAMLOutputOptions</code></a> (<code>#/$defs/YAMLOutputOptions</code>)</li>
 </ul>
 </article>
+<article class="card">
+        <h3 id="schema2yamlstagesource_raw_path">Schema2YAMLStage.source_raw_path</h3>
+        <p><strong>Key:</strong> <code>source_raw_path</code></p>
+<p><strong>Path:</strong> <a href="#configschema2yamlstage"><code>schema2yaml</code></a>.<code>source_raw_path</code></p>
+<p>SourceRawPath sets the schema URL in the YAML language server comment. Without it, schema2yaml infers the location and mod2yaml omits the comment.</p>
+<ul class="attr-list">
+<li><strong>Type:</strong> <code>string</code></li>
+<li><strong>Required:</strong> no</li>
+<li><strong>Examples:</strong> <code>https://example.com/schema.json</code></li>
+<li><strong>Format:</strong> <code>uri</code></li>
+</ul>
+</article>
 </div>
       </details>
     </section>
@@ -1617,11 +1653,11 @@ schema: schema.json
 # and fails on first mismatch instead of rewriting files.
 # This is intended for CI to ensure generated files are up to date.
 check: false
-# Mod2Schema reflects one Go type into JSON Schema and writes result to `schema`.
+# Mod2Schema generates JSON Schema from a Go type and writes it to `schema`.
 # When declared, this stage always runs first.
 # Use it when schema must be generated from source code before merge/export stages.
 mod2schema:
-  # Module selects reflection source.
+  # Module selects a Go module.
   # Local mode: existing directory on disk with go.mod.
   # Remote mode: module path with explicit version suffix (`@vX.Y.Z` or `@latest`).
   # Default: .
@@ -1631,7 +1667,7 @@ mod2schema:
   # Keep empty when type is declared in module root package.
   # Example: github.com/acme/project/pkg/config
   package: github.com/acme/project/pkg/config
-  # Type is root Go type name to reflect into schema.
+  # Type names the root Go type.
   # Example: Config
   type: Config
   # KeyNamer controls fallback field-name strategy when struct field has no explicit `json` tag.
@@ -1659,10 +1695,10 @@ mod2schema:
   # Default: raw
   # Allowed values: raw, plain
   comments: raw
-  # JSONSchemaVersion overrides the pinned github.com/invopop/jsonschema helper version.
-  # The sibling mod2doc stage inherits this version and all source/reflection settings.
-  # Example: v0.14.0
-  jsonschema_version: v0.14.0
+  # Tags selects the schema tag syntax inherited by mod2doc.
+  # Default: compact
+  # Allowed values: compact, separate, description
+  tags: compact
   # TypeNamer controls external definition names; target-package types keep their names.
   # Package mode preserves package-base prefixes and rejects naming collisions.
   # Full mode adds the sanitized full import path and a stable SHA-256 suffix.
@@ -1670,6 +1706,9 @@ mod2schema:
   # Default: package
   # Allowed values: package, full
   type_namer: package
+  # Examples points to a JSON or YAML mapping from Definition.property to a single sample value.
+  # Example: examples.yaml
+  examples: examples.yaml
 # Mod2Doc renders documentation directly from the sibling mod2schema Go target.
 # Requires mod2schema in the same document and runs immediately after it.
 # Uses raw Go comments by default and does not read the working schema or merge results.
@@ -1736,7 +1775,7 @@ mod2doc:
     # Indent sets YAML indentation width for one nesting level.
     # Default: 2
     indent: 2
-    # Comments configures schema-driven comments above YAML keys.
+    # Comments configures annotations above YAML keys. Use false to disable all annotations.
     comments:
       # Titles enables comments sourced from schema titles.
       # Default: true
@@ -1758,8 +1797,7 @@ mod2doc:
       # Default: block
       # Allowed values: inline, block
       example_format: block
-      # Spacing selects compact or paragraph-preserving annotation comments.
-      # Default: compact
+      # Spacing defaults to full for mod2yaml and compact for schema2yaml.
       # Allowed values: compact, full
       spacing: compact
   # SourcePath overrides the source path shown in document metadata.
@@ -1771,7 +1809,7 @@ mod2doc:
   # Example: https://raw.githubusercontent.com/acme/project/HEAD/schema.json
   source_raw_path: https://raw.githubusercontent.com/acme/project/HEAD/schema.json
   # Comments selects Go comment normalization independently of mod2schema.comments.
-  # Empty means raw; source and other reflection settings come from mod2schema.
+  # Empty means raw; source and other source analysis settings come from mod2schema.
   # Default: raw
   # Allowed values: raw, plain
   comments: raw
@@ -1813,7 +1851,7 @@ mod2yaml:
     # Indent sets YAML indentation width for one nesting level.
     # Default: 2
     indent: 2
-    # Comments configures schema-driven comments above YAML keys.
+    # Comments configures annotations above YAML keys. Use false to disable all annotations.
     comments:
       # Titles enables comments sourced from schema titles.
       # Default: true
@@ -1835,10 +1873,13 @@ mod2yaml:
       # Default: block
       # Allowed values: inline, block
       example_format: block
-      # Spacing selects compact or paragraph-preserving annotation comments.
-      # Default: compact
+      # Spacing defaults to full for mod2yaml and compact for schema2yaml.
       # Allowed values: compact, full
       spacing: compact
+  # SourceRawPath sets the schema URL in the YAML language server comment.
+  # Without it, schema2yaml infers the location and mod2yaml omits the comment.
+  # Example: https://example.com/schema.json
+  source_raw_path: https://example.com/schema.json
   # Comments selects raw or plain Go comments independently of mod2schema.
   # Default: raw
   # Allowed values: raw, plain
@@ -1884,7 +1925,8 @@ merge:
   # Imports lists high-level definition imports applied in order.
   # Each item imports entries from source defs object (for example `/$defs`)
   # into target defs object in current `schema` (also usually `/$defs`).
-  # This is the convenient way to &#34;pull shared type definitions&#34; from other schema files without writing many manual patches.
+  # This is the convenient way to &#34;pull shared type definitions&#34; from other schema files without writing many manual
+  # patches.
   imports:
     - # File is source schema path from which definitions are imported.
       # Example: schemas/common.schema.json
@@ -2008,7 +2050,7 @@ schema2doc:
     # Indent sets YAML indentation width for one nesting level.
     # Default: 2
     indent: 2
-    # Comments configures schema-driven comments above YAML keys.
+    # Comments configures annotations above YAML keys. Use false to disable all annotations.
     comments:
       # Titles enables comments sourced from schema titles.
       # Default: true
@@ -2030,8 +2072,7 @@ schema2doc:
       # Default: block
       # Allowed values: inline, block
       example_format: block
-      # Spacing selects compact or paragraph-preserving annotation comments.
-      # Default: compact
+      # Spacing defaults to full for mod2yaml and compact for schema2yaml.
       # Allowed values: compact, full
       spacing: compact
   # SourcePath overrides the source path shown in document metadata.
@@ -2058,7 +2099,7 @@ schema2yaml:
     # Indent sets YAML indentation width for one nesting level.
     # Default: 2
     indent: 2
-    # Comments configures schema-driven comments above YAML keys.
+    # Comments configures annotations above YAML keys. Use false to disable all annotations.
     comments:
       # Titles enables comments sourced from schema titles.
       # Default: true
@@ -2080,10 +2121,13 @@ schema2yaml:
       # Default: block
       # Allowed values: inline, block
       example_format: block
-      # Spacing selects compact or paragraph-preserving annotation comments.
-      # Default: compact
+      # Spacing defaults to full for mod2yaml and compact for schema2yaml.
       # Allowed values: compact, full
-      spacing: compact</code></pre>
+      spacing: compact
+  # SourceRawPath sets the schema URL in the YAML language server comment.
+  # Without it, schema2yaml infers the location and mod2yaml omits the comment.
+  # Example: https://example.com/schema.json
+  source_raw_path: https://example.com/schema.json</code></pre>
     </section>
 <script>
     (function () {

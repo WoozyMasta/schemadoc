@@ -1,3 +1,5 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/woozymasta/schemadoc-test-app/HEAD/testdata/generated/app.schema.json
+
 # Shared Options
 # Shared is shared options imported from base module.
 shared:
@@ -47,7 +49,8 @@ shared:
     # Allowed values: 1.2, 1.3
     min_version: "1.2"
     # HandshakeTimeout sets TLS handshake timeout.
-    handshake_timeout: 0
+    # Default: 5000000000
+    handshake_timeout: 5000000000
   # Labels maps short numeric label IDs to values.
   labels: {}
   # FeatureMatrix stores feature flags as nested map.
@@ -85,7 +88,8 @@ shared:
     # Start is start minute in a one-hour window.
     start: 0
     # Retry uses existing base retry-like duration style.
-    retry_delay: 0
+    # Default: 500000000
+    retry_delay: 500000000
     # End is end minute in a one-hour window.
     end: 0
   # Ports maps external service names to exposed port.
@@ -395,7 +399,8 @@ advanced:
     example:
       example: <string>
   # Cooldown sets cooldown duration after errors.
-  cooldown: 0
+  # Default: 45000000000
+  cooldown: 45000000000
   # CircuitBreaker enables circuit breaker behavior.
   circuit_breaker: false
   # Tags adds free-form tags.
@@ -409,7 +414,8 @@ queues:
     # Default: 4
     workers: 4
     # VisibilityTimeout is message visibility timeout.
-    visibility_timeout: 0
+    # Default: 30000000000
+    visibility_timeout: 30000000000
     # BatchSize is number of entries in one batch.
     # Default: 100
     batch_size: 100
@@ -486,6 +492,7 @@ base_window:
   # Start is start minute in a one-hour window.
   start: 0
   # Retry uses existing base retry-like duration style.
-  retry_delay: 0
+  # Default: 500000000
+  retry_delay: 500000000
   # End is end minute in a one-hour window.
   end: 0

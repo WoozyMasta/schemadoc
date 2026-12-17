@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -88,6 +88,7 @@ func BenchmarkRenderFileListTemplate(b *testing.B) {
 	schemaPath := filepath.Join("testdata", "generated", "app.schema.json")
 
 	b.ReportAllocs()
+
 	for i := 0; i < b.N; i++ {
 		_, err := RenderFile(schemaPath, Options{
 			Title:        "schema reference",

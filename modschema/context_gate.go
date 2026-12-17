@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package modschema
 
@@ -21,16 +21,16 @@ func (gate *contextGate) lock(ctx context.Context) error {
 		return err
 	}
 
-	gate.once.Do(func() { gate.token = make(chan struct{}, 1) })
-
 	select {
-	case gate.token <- struct{}{}:
+	case gate.channel() <- struct{}{}:
 		if err := ctx.Err(); err != nil {
 			gate.unlock()
+
 			return err
 		}
 
 		return nil
+
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -39,4 +39,11 @@ func (gate *contextGate) lock(ctx context.Context) error {
 // unlock releases ownership acquired by lock.
 func (gate *contextGate) unlock() {
 	<-gate.token
+}
+
+// channel initializes the shared token for blocking and cancellable acquisition.
+func (gate *contextGate) channel() chan struct{} {
+	gate.once.Do(func() { gate.token = make(chan struct{}, 1) })
+
+	return gate.token
 }

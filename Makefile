@@ -1,11 +1,13 @@
-GO          ?= go
-LINTER      ?= golangci-lint
-ALIGNER     ?= betteralign
-BENCHSTAT   ?= benchstat
-CYCLONEDX   ?= cyclonedx-gomod
-BENCH_COUNT ?= 6
-BENCH_REF   ?= bench_baseline.txt
-FUZZ_TIME   ?= 20s
+GO              ?= go
+LINTER          ?= golangci-lint
+ALIGNER         ?= betteralign
+RUMDL           ?= rumdl
+VULNCHECK       ?= govulncheck
+VULNCHECK_SOFT  ?= 0
+BENCHSTAT       ?= benchstat
+BENCH_COUNT     ?= 6
+BENCH_REF       ?= bench_baseline.txt
+FUZZ_TIME       ?= 20s
 
 BINARY           ?= schemadoc
 CMD_PKG          ?= ./cmd/schemadoc
@@ -14,13 +16,13 @@ CGO_ENABLED      ?= 0
 GOFLAGS          ?= -buildvcs=auto -trimpath
 LDFLAGS          ?= -s -w
 GOWORK           ?= off
-GOFTAGS          ?= forceposix
+
 MODULE_PATH      ?= $(shell GOWORK=off $(GO) list -m -f '{{.Path}}')
 RELEASE_MATRIX   ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 NATIVE_GOOS      := $(shell GOWORK=$(GOWORK) $(GO) env GOOS)
 NATIVE_GOARCH    := $(shell GOWORK=$(GOWORK) $(GO) env GOARCH)
 NATIVE_EXTENSION := $(if $(filter $(NATIVE_GOOS),windows),.exe,)
-VERSION          := $(shell git describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)
+VERSION          := $(shell git describe --tags --dirty 2>/dev/null || echo v0.0.0)
 COMMIT           := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 DATE             := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 URL              ?= https://$(MODULE_PATH)
@@ -32,6 +34,8 @@ ifeq ($(RACE),1)
 	EXTRA_BUILD_FLAGS := -race
 endif
 
+.NOTPARALLEL:
+
 .PHONY: clean build release
 
 clean:
@@ -42,9 +46,8 @@ build: clean
 	@echo ">> building native: $(BINARY)$(NATIVE_EXTENSION)"
 	GOOS=$(NATIVE_GOOS) GOARCH=$(NATIVE_GOARCH) \
 	GOWORK=$(GOWORK) CGO_ENABLED=$(CGO_ENABLED) \
-	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS) $(LDFLAGS_X)" -tags "$(GOFTAGS)" $(EXTRA_BUILD_FLAGS) \
+	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS) $(LDFLAGS_X)" $(EXTRA_BUILD_FLAGS) \
 	-o $(OUTPUT_DIR)/$(BINARY)$(NATIVE_EXTENSION) $(CMD_PKG)
-	@$(MAKE) _sbom_bin_one GOOS=$(NATIVE_GOOS) GOARCH=$(NATIVE_GOARCH) BIN=$(BINARY) OUTEXT="$(NATIVE_EXTENSION)"
 
 release: clean
 	@mkdir -p $(OUTPUT_DIR)
@@ -56,27 +59,45 @@ release: clean
 		echo ">> building $$out"; \
 		GOOS=$$goos GOARCH=$$goarch \
 		GOWORK=$(GOWORK) CGO_ENABLED=$(CGO_ENABLED) \
-		$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS) $(LDFLAGS_X)" -tags "$(GOFTAGS)" \
+		$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS) $(LDFLAGS_X)" \
 		-o $$out $(CMD_PKG); \
-		$(MAKE) --no-print-directory _sbom_bin_one GOOS=$$goos GOARCH=$$goarch BIN=$(BINARY)-$${goos}-$${goarch} OUTEXT="$$ext"; \
 	done
-	@$(MAKE) sbom-app
 
-.PHONY: check ci ci-release
+.PHONY: check-fast check ci ci-debian
 
-check: verify tidy fmt vet lint-fix align-fix test docs-generate test-race fuzz release-notes
-ci: download tools-ci verify tidy-check fmt-check docs-check vet lint align test fuzz
+check-fast: docs-generate markdown-lint verify tidy vet align-fix lint-fix test
+check: check-fast test-386 test-race test-compat vulncheck fuzz release-notes
+ci: download tools-ci docs-check verify tidy-check vulncheck vet align lint test-all
 
-.PHONY: test test-race fuzz
+ci-debian:
+	MSYS_NO_PATHCONV=1 docker run --rm -v "$(CURDIR):/ci" -w /ci docker.io/golang:1-trixie \
+		sh -c 'make ci'
+
+.PHONY: test-all test test-386 test-race test-compat
+
+test-all: test test-386 test-race test-compat
 
 test:
 	$(GO) test ./...
 
+test-386:
+	GOARCH=386 $(GO) test -count=1 ./...
+
 test-race:
 	$(GO) test -race ./...
 
+test-compat:
+	@set -e; for target in $(RELEASE_MATRIX); do \
+		echo ">> checking $$target"; \
+		GOOS=$${target%%/*} GOARCH=$${target##*/} \
+		GOWORK=$(GOWORK) CGO_ENABLED=$(CGO_ENABLED) \
+		$(GO) build $(GOFLAGS) ./...; \
+	done
+
+.PHONY: fuzz
 fuzz:
 	$(GO) test -run='^$$' -fuzz='^FuzzFormatDescriptionMarkdown$$' -fuzztime=$(FUZZ_TIME) .
+	$(GO) test -run='^$$' -fuzz='^FuzzLocalSchemaResolver$$' -fuzztime=$(FUZZ_TIME) .
 
 .PHONY: bench bench-fast bench-reset
 
@@ -96,7 +117,7 @@ bench-fast:
 bench-reset:
 	rm -f "$(BENCH_REF)"
 
-.PHONY: download verify vet tidy tidy-check fmt fmt-check lint lint-fix align align-fix
+.PHONY: download verify vet tidy tidy-check fmt fmt-check vulncheck lint lint-fix lint-names align align-fix
 
 download:
 	$(GO) mod download
@@ -111,40 +132,41 @@ tidy:
 	$(GO) mod tidy
 
 tidy-check:
-	@$(GO) mod tidy
-	@git diff --stat --exit-code -- go.mod go.sum || ( \
-		echo "go mod tidy: repository is not tidy"; \
-		exit 1; \
-	)
+	$(GO) mod tidy -diff
 
 fmt:
-	gofmt -w .
+	$(LINTER) fmt ./...
 
 fmt-check:
-	@files="$$(gofmt -l .)"; \
-	if [ -n "$$files" ]; then \
-		echo "$$files"; \
-		echo "gofmt: files need formatting"; \
-		exit 1; \
-	fi
+	$(LINTER) fmt --diff ./...
 
-lint:
+vulncheck:
+	$(VULNCHECK) ./... $(if $(filter 1,$(VULNCHECK_SOFT)),|| test $$? -eq 3)
+
+lint: lint-names
 	$(LINTER) run ./...
 
-lint-fix:
-	$(LINTER) run --fix ./...
+lint-fix: fmt lint-names
+	$(LINTER) run --fix --disable=goheader ./...
+	@git grep --untracked --exclude-standard -nE '^//.*(\^20\[|\^\()' -- '*.go'; test $$? -eq 1
+	$(LINTER) run --enable-only=goheader ./...
+
+lint-names:
+	@if out=$$(git grep -nP '^(?!.*//\s*nolint:fname\b)\s*func\s+\w{65,}\(' -- '*.go'); then \
+		printf '%s\n' 'Function names exceed 64 characters. Shorten them:' "$$out"; \
+		exit 1; \
+	else test $$? -eq 1; fi
 
 align:
 	$(ALIGNER) ./...
 
 align-fix:
-	-$(ALIGNER) -apply ./...
-	$(ALIGNER) ./...
+	$(ALIGNER) -apply ./... || { test $$? -eq 3 && $(ALIGNER) ./...; }
 
-.PHONY: tools tools-ci tool-golangci-lint tool-betteralign tool-benchstat tool-cyclonedx
+.PHONY: tools tools-ci tool-golangci-lint tool-betteralign tool-benchstat
 
-tools: tool-golangci-lint tool-betteralign tool-benchstat tool-cyclonedx
-tools-ci: tool-golangci-lint tool-betteralign
+tools: tools-ci tool-benchstat
+tools-ci: tool-golangci-lint tool-govulncheck tool-betteralign
 
 tool-golangci-lint:
 	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
@@ -152,13 +174,13 @@ tool-golangci-lint:
 tool-betteralign:
 	$(GO) install github.com/dkorunic/betteralign/cmd/betteralign@latest
 
+tool-govulncheck:
+	$(GO) install golang.org/x/vuln/cmd/govulncheck@latest
+
 tool-benchstat:
 	$(GO) install golang.org/x/perf/cmd/benchstat@latest
 
-tool-cyclonedx:
-	$(GO) install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@latest
-
-.PHONY: docs-generate docs-check docs-schema docs-cli release-notes
+.PHONY: docs-generate docs-check docs-schema docs-cli
 
 docs-generate: docs-schema docs-cli
 
@@ -173,11 +195,32 @@ docs-check:
 docs-schema:
 		GOWORK=$(GOWORK) $(GO) run $(GOFLAGS) -ldflags="$(LDFLAGS)" ./cmd/$(BINARY) \
 			build $(SCHEMADOC_CONFIG)
+	GOWORK=$(GOWORK) $(GO) run $(GOFLAGS) -ldflags="$(LDFLAGS)" ./cmd/$(BINARY) \
+		config --editor-schema "$(CLI_DOCS)/config.editor.schema.json"
 
 docs-cli:
 	GOWORK=$(GOWORK) $(GO) run $(GOFLAGS) -ldflags="$(LDFLAGS)" ./cmd/$(BINARY) \
 		docs md --program-name "$(BINARY)" --style posix --shell=bash --template=table \
 		--toc --toc-nested --dash-lists --trim-descriptions "$(CLI_DOCS)/CLI.md"
+
+.PHONY: markdown-lint markdown-fix
+
+define run-rumdl
+	@if command -v $(RUMDL) >/dev/null 2>&1; then \
+		$(RUMDL) $(1); \
+	else \
+		echo "WARN: $(RUMDL) not found; skipping markdown lint."; \
+		echo 'WARN: Install it https://github.com/rvben/rumdl'; \
+	fi
+endef
+
+markdown-lint:
+	$(call run-rumdl,check --exclude '**/testdata/**')
+
+markdown-fix:
+	$(call run-rumdl,check --fix --exclude '**/testdata/**')
+
+.PHONY: release-notes
 
 release-notes:
 	@awk '\
@@ -195,25 +238,3 @@ release-notes:
 	function flush() { if (buf != "") { print buf; buf = "" } } \
 	END { flush() } \
 	' CHANGELOG.md
-
-.PHONY: sbom sbom-app sbom-bin
-
-sbom: sbom-app sbom-bin
-
-sbom-app:
-	@echo ">> SBOM (app)"
-	$(CYCLONEDX) app -json -packages -files -licenses \
-		-output "$(OUTPUT_DIR)/$(BINARY).sbom.json" -main "$(CMD_PKG)"
-
-sbom-bin:
-	@echo ">> SBOM (bin native if exists)"
-	@[ -f "$(OUTPUT_DIR)/$(BINARY)$(NATIVE_EXTENSION)" ] && \
-		$(CYCLONEDX) bin -json -output "$(OUTPUT_DIR)/$(BINARY)$(NATIVE_EXTENSION).sbom.json" \
-			"$(OUTPUT_DIR)/$(BINARY)$(NATIVE_EXTENSION)" || true
-
-_sbom_bin_one:
-	@bin="$(OUTPUT_DIR)/$(BIN)$(OUTEXT)"; \
-	if [ -f "$$bin" ]; then \
-		echo ">> SBOM (bin) $$bin"; \
-		$(CYCLONEDX) bin -json -output "$$bin.sbom.json" "$$bin"; \
-	fi

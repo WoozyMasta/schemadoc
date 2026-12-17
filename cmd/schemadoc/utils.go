@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/woozymasta/schemadoc"
+	"github.com/woozymasta/schemadoc/internal/schemacodec"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -39,17 +40,22 @@ func writeBytes(stdout io.Writer, outputPath string, content []byte, label strin
 func decodeJSONWithNumbers(content []byte, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.UseNumber()
+
 	if err := decoder.Decode(target); err != nil {
 		return err
 	}
 
 	var extra any
+
 	err := decoder.Decode(&extra)
+
 	switch {
 	case errors.Is(err, io.EOF):
 		return nil
+
 	case err == nil:
 		return errors.New("multiple JSON values")
+
 	default:
 		return err
 	}
@@ -152,7 +158,6 @@ func writeCLIError(output io.Writer, err error) {
 		return
 	}
 
-	//nolint:gosec // CLI writes plain-text diagnostics to terminal streams, not HTTP responses.
 	_, _ = fmt.Fprintln(output, err.Error())
 }
 
@@ -205,13 +210,12 @@ func normalizeSchemaInput(content []byte) ([]byte, error) {
 		return content, nil
 	}
 
-	var value any
-	if err := yaml.Unmarshal(content, &value); err != nil {
+	value, err := schemacodec.DecodeYAML(content)
+	if err != nil {
 		return nil, err
 	}
 
-	normalized := normalizeYAMLNode(value)
-	return json.Marshal(normalized)
+	return json.Marshal(value)
 }
 
 // parseExampleMode parses textual example mode.
@@ -219,8 +223,10 @@ func parseExampleMode(mode string) (schemadoc.ExampleMode, error) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "all":
 		return schemadoc.ExampleModeAll, nil
+
 	case "required":
 		return schemadoc.ExampleModeRequired, nil
+
 	default:
 		return "", fmt.Errorf("unsupported example mode %q", mode)
 	}
@@ -231,8 +237,10 @@ func parseExampleFormat(format string) (schemadoc.ExampleFormat, error) {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json":
 		return schemadoc.ExampleFormatJSON, nil
+
 	case "yaml":
 		return schemadoc.ExampleFormatYAML, nil
+
 	default:
 		return "", fmt.Errorf("unsupported example format %q", format)
 	}

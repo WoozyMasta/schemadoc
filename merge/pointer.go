@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package merge
 
@@ -8,64 +8,25 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/woozymasta/schemadoc/internal/pointer"
 )
 
 // validatePointer validates JSON pointer syntax.
-func validatePointer(pointer string) error {
-	if pointer == "" {
-		return nil
-	}
+func validatePointer(path string) error {
+	_, err := pointerTokens(path)
 
-	if !strings.HasPrefix(pointer, "/") {
-		return fmt.Errorf("%w: %q", ErrInvalidJSONPointer, pointer)
-	}
-
-	tokens := strings.Split(pointer, "/")[1:]
-	for _, token := range tokens {
-		if !strings.Contains(token, "~") {
-			continue
-		}
-
-		for index := 0; index < len(token); index++ {
-			if token[index] != '~' {
-				continue
-			}
-
-			if index+1 >= len(token) {
-				return fmt.Errorf("%w: %q", ErrInvalidJSONPointer, pointer)
-			}
-
-			next := token[index+1]
-			if next != '0' && next != '1' {
-				return fmt.Errorf("%w: %q", ErrInvalidJSONPointer, pointer)
-			}
-		}
-	}
-
-	return nil
+	return err
 }
 
-// pointerTokens returns decoded JSON pointer tokens.
-func pointerTokens(pointer string) ([]string, error) {
-	if err := validatePointer(pointer); err != nil {
-		return nil, err
+// pointerTokens decodes a plain pointer and preserves the merge error identity.
+func pointerTokens(path string) ([]string, error) {
+	parts, err := pointer.Tokens(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidJSONPointer, path)
 	}
 
-	if pointer == "" {
-		return nil, nil
-	}
-
-	rawTokens := strings.Split(pointer, "/")[1:]
-	decoded := make([]string, len(rawTokens))
-	for index := range rawTokens {
-		decoded[index] = strings.ReplaceAll(
-			strings.ReplaceAll(rawTokens[index], "~1", "/"),
-			"~0",
-			"~",
-		)
-	}
-
-	return decoded, nil
+	return parts, nil
 }
 
 // nodeAtPointer resolves one node by JSON pointer.
@@ -85,6 +46,7 @@ func nodeAtPointer(root any, pointer string) (any, error) {
 			}
 
 			current = next
+
 		case []any:
 			index, parseErr := parseIndexToken(token, len(typed))
 			if parseErr != nil {
@@ -92,6 +54,7 @@ func nodeAtPointer(root any, pointer string) (any, error) {
 			}
 
 			current = typed[index]
+
 		default:
 			return nil, fmt.Errorf("pointer %q: cannot step into %T", pointer, current)
 		}
@@ -114,6 +77,7 @@ func setNodeAtPointer(root any, pointer string, value any) error {
 		}
 
 		*target = value
+
 		return nil
 	}
 
@@ -128,16 +92,19 @@ func setNodeAtPointer(root any, pointer string, value any) error {
 		switch typed := current.(type) {
 		case *any:
 			current = *typed
+
 		case map[string]any:
 			next, exists := typed[token]
 			if !exists {
 				created := make(map[string]any)
 				typed[token] = created
 				current = created
+
 				continue
 			}
 
 			current = next
+
 		case []any:
 			itemIndex, parseErr := parseIndexToken(token, len(typed))
 			if parseErr != nil {
@@ -145,12 +112,14 @@ func setNodeAtPointer(root any, pointer string, value any) error {
 			}
 
 			current = typed[itemIndex]
+
 		default:
 			return fmt.Errorf("pointer %q: cannot step into %T", pointer, current)
 		}
 	}
 
 	lastToken := tokens[len(tokens)-1]
+
 	switch typed := current.(type) {
 	case *any:
 		object, ok := (*typed).(map[string]any)
@@ -159,8 +128,10 @@ func setNodeAtPointer(root any, pointer string, value any) error {
 		}
 
 		object[lastToken] = value
+
 	case map[string]any:
 		typed[lastToken] = value
+
 	case []any:
 		itemIndex, parseErr := parseIndexToken(lastToken, len(typed))
 		if parseErr != nil {
@@ -168,6 +139,7 @@ func setNodeAtPointer(root any, pointer string, value any) error {
 		}
 
 		typed[itemIndex] = value
+
 	default:
 		return fmt.Errorf("pointer %q: cannot set value on %T", pointer, current)
 	}

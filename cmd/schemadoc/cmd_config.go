@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -12,6 +12,15 @@ import (
 
 // Execute runs config subcommand.
 func (command *configCommand) Execute(_ []string) error {
+	if command.EditorSchema {
+		content, err := editorSchema()
+		if err != nil {
+			return err
+		}
+
+		return writeBytes(command.runner.stdout, command.Args.Output, content, "editor schema")
+	}
+
 	return command.runner.runConfigExample(
 		command.Mode,
 		string(schemadoc.ExampleFormatYAML),
@@ -27,6 +36,7 @@ func (runner *cliRunner) runConfigExample(modeRaw, formatRaw, outputPath string)
 		firstNonEmpty(strings.TrimSpace(formatRaw), "yaml"),
 		firstNonEmpty(strings.TrimSpace(outputPath), "-"),
 	)
+
 	mode, err := parseExampleMode(modeRaw)
 	if err != nil {
 		return err
@@ -47,5 +57,6 @@ func (runner *cliRunner) runConfigExample(modeRaw, formatRaw, outputPath string)
 	}
 
 	runner.logf("config: ok")
+
 	return nil
 }

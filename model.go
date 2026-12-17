@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
@@ -17,10 +17,13 @@ import (
 	"strings"
 )
 
-// Options configures markdown rendering behavior.
+// Options configures reference documentation rendering.
 //
 // This model is part of the public contract and is exported as JSON Schema.
 type Options struct {
+	// Example embeds a generated instance when non-nil.
+	Example *ExampleOptions `json:"example,omitempty"`
+
 	// Title is the top-level markdown heading.
 	//
 	// This value is rendered as `# <title>`.
@@ -56,14 +59,6 @@ type Options struct {
 	// ListMarker defines unordered markdown list marker used during description normalization.
 	ListMarker string `json:"list_marker,omitempty" jsonschema:"default=*,enum=-,enum=*,example=*,example=-"`
 
-	// ExampleMode prefers more (all) or fewer (required) optional properties.
-	ExampleMode ExampleMode `json:"example_mode,omitempty" jsonschema:"enum=all,enum=required,example=all,example=required"`
-
-	// ExampleFormat enables optional embedded example payload in markdown templates and selects encoding.
-	//
-	// Empty value disables example embedding.
-	ExampleFormat ExampleFormat `json:"example_format,omitempty" jsonschema:"enum=json,enum=yaml,example=json,example=yaml"`
-
 	// FooterToolName is optional footer tool label for rendered documents.
 	FooterToolName string `json:"footer_tool_name,omitempty" jsonschema:"example=schemadoc,example=lintkit"`
 
@@ -75,9 +70,6 @@ type Options struct {
 
 	// FooterCommit is optional footer build commit.
 	FooterCommit string `json:"footer_commit,omitempty" jsonschema:"example=abcdef1,example=unknown"`
-
-	// ExampleOptions configures embedded example formatting.
-	ExampleOptions ExampleOptions `json:"example_options"`
 
 	// WrapWidth defines word-wrap width for plain description paragraphs.
 	//
@@ -105,34 +97,23 @@ type DraftInfo struct {
 	Supported bool `json:"supported" jsonschema:"default=false"`
 }
 
-// SchemaModel is the schema root for public package models.
-//
-// The generator CLI (`schemadoc-schema`) reflects this type into JSON Schema.
-type SchemaModel struct {
-	// DraftInfo is the normalized output of draft detection.
-	DraftInfo DraftInfo `json:"draft_info" jsonschema:"required"`
-
-	// Options configures markdown generation.
-	Options Options `json:"options" jsonschema:"required"`
-}
-
 // schemaDocument is the normalized JSON Schema root model used by renderer.
 type schemaDocument struct {
-	Root        schemaValue
-	Raw         any
-	Defs        map[string]schemaValue
-	RawKeywords map[string]any
-	Schema      string
-	ID          string
-	Ref         string
-	Dialect     schemaDialect
-	Draft       DraftInfo
+	Root        schemaValue            // boolean or object form used by schema traversal
+	Raw         any                    // original decoded value for pointer lookups
+	Defs        map[string]schemaValue // definitions indexed by name across supported drafts
+	RawKeywords map[string]any         // top-level keywords for object schemas
+	Schema      string                 // declared $schema URI
+	ID          string                 // schema identifier used to build source links
+	Ref         string                 // root reference used to select the entry definition
+	Dialect     schemaDialect          // keyword semantics selected for traversal
+	Draft       DraftInfo              // draft metadata exposed to templates
 }
 
 // schemaValue stores either boolean schema or object schema.
 type schemaValue struct {
-	Bool   *bool
-	Object map[string]any
+	Bool   *bool          // non-nil for both true and false schemas
+	Object map[string]any // keyword values for an object schema
 }
 
 // isZero reports whether schema value contains neither bool nor object schema.
@@ -143,6 +124,7 @@ func (value schemaValue) isZero() bool {
 // parseDocument decodes raw schema bytes into normalized schemaDocument model.
 func parseDocument(schemaBytes []byte) (schemaDocument, error) {
 	var root any
+
 	if err := decodeJSONWithNumbers(schemaBytes, &root); err != nil {
 		return schemaDocument{}, fmt.Errorf("%w: %w", ErrDecodeSchema, err)
 	}
@@ -165,11 +147,13 @@ func parseDocument(schemaBytes []byte) (schemaDocument, error) {
 		doc.Defs = mergeDefinitions(rootObject)
 		doc.Draft = detectDraft(doc.Schema)
 		doc.Dialect = normalizeSchemaDialect(doc.Schema)
+
 		return doc, nil
 	}
 
 	doc.Draft = detectDraft("")
 	doc.Dialect = normalizeSchemaDialect("")
+
 	return doc, nil
 }
 
@@ -181,17 +165,22 @@ func decodeJSONWithNumbers(content []byte, target any) error {
 
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.UseNumber()
+
 	if err := decoder.Decode(target); err != nil {
 		return err
 	}
 
 	var extra any
+
 	err := decoder.Decode(&extra)
+
 	switch {
 	case errors.Is(err, io.EOF):
 		return nil
+
 	case err == nil:
 		return errors.New("multiple JSON values")
+
 	default:
 		return err
 	}
@@ -201,22 +190,27 @@ func decodeJSONWithNumbers(content []byte, target any) error {
 func jsonContainsNumber(content []byte) bool {
 	inString := false
 	escaped := false
+
 	for _, character := range content {
 		if inString {
 			switch {
 			case escaped:
 				escaped = false
+
 			case character == '\\':
 				escaped = true
+
 			case character == '"':
 				inString = false
 			}
+
 			continue
 		}
 
 		switch {
 		case character == '"':
 			inString = true
+
 		case character == '-' || character >= '0' && character <= '9':
 			return true
 		}
@@ -230,6 +224,7 @@ func mergeDefinitions(root map[string]any) map[string]schemaValue {
 	out := make(map[string]schemaValue)
 	addDefinitionMap(out, root["definitions"])
 	addDefinitionMap(out, root["$defs"])
+
 	return out
 }
 
@@ -255,9 +250,12 @@ func toSchemaValue(value any) (schemaValue, bool) {
 	switch typed := value.(type) {
 	case bool:
 		flag := typed
+
 		return schemaValue{Bool: &flag}, true
+
 	case map[string]any:
 		return schemaValue{Object: typed}, true
+
 	default:
 		return schemaValue{}, false
 	}
@@ -296,6 +294,7 @@ func asString(value any) string {
 // asBool converts raw value to bool with conversion status.
 func asBool(value any) (bool, bool) {
 	flag, ok := value.(bool)
+
 	return flag, ok
 }
 
@@ -337,26 +336,36 @@ func asNumber(value any) (float64, bool) {
 
 	case float32:
 		floatValue := float64(typed)
+
 		return floatValue, !math.IsNaN(floatValue) && !math.IsInf(floatValue, 0)
 
 	case int:
 		return float64(typed), true
+
 	case int8:
 		return float64(typed), true
+
 	case int16:
 		return float64(typed), true
+
 	case int32:
 		return float64(typed), true
+
 	case int64:
 		return float64(typed), true
+
 	case uint:
 		return float64(typed), true
+
 	case uint8:
 		return float64(typed), true
+
 	case uint16:
 		return float64(typed), true
+
 	case uint32:
 		return float64(typed), true
+
 	case uint64:
 		return float64(typed), true
 
@@ -398,6 +407,7 @@ func asExactNumber(value any) (*big.Rat, bool) {
 		if math.IsNaN(typed) || math.IsInf(typed, 0) {
 			return nil, false
 		}
+
 		return exactNumberFromText(strconv.FormatFloat(typed, 'g', -1, 64))
 
 	case float32:
@@ -405,26 +415,36 @@ func asExactNumber(value any) (*big.Rat, bool) {
 		if math.IsNaN(floatValue) || math.IsInf(floatValue, 0) {
 			return nil, false
 		}
+
 		return exactNumberFromText(strconv.FormatFloat(floatValue, 'g', -1, 32))
 
 	case int:
 		return new(big.Rat).SetInt64(int64(typed)), true
+
 	case int8:
 		return new(big.Rat).SetInt64(int64(typed)), true
+
 	case int16:
 		return new(big.Rat).SetInt64(int64(typed)), true
+
 	case int32:
 		return new(big.Rat).SetInt64(int64(typed)), true
+
 	case int64:
 		return new(big.Rat).SetInt64(typed), true
+
 	case uint:
 		return exactUnsignedNumber(uint64(typed)), true
+
 	case uint8:
 		return exactUnsignedNumber(uint64(typed)), true
+
 	case uint16:
 		return exactUnsignedNumber(uint64(typed)), true
+
 	case uint32:
 		return exactUnsignedNumber(uint64(typed)), true
+
 	case uint64:
 		return exactUnsignedNumber(typed), true
 
@@ -441,6 +461,7 @@ func exactNumberFromText(text string) (*big.Rat, bool) {
 	}
 
 	number, ok := new(big.Rat).SetString(text)
+
 	return number, ok
 }
 
@@ -457,6 +478,7 @@ func sortedKeys(values map[string]any) []string {
 	}
 
 	sort.Strings(out)
+
 	return out
 }
 

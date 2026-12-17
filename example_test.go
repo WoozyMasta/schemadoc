@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package schemadoc
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -12,16 +13,19 @@ import (
 	"testing"
 )
 
+// TestGenerateExampleJSONAllMode checks inclusion of optional properties.
 func TestGenerateExampleJSONAllMode(t *testing.T) {
 	t.Parallel()
 
 	schema := buildExampleSchemaFixture(t)
-	gotBytes, err := GenerateExampleJSON(schema, ExampleModeAll)
+
+	gotBytes, err := GenerateExample(schema, ExampleOptions{})
 	if err != nil {
-		t.Fatalf("GenerateExampleJSON: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
 
 	var got map[string]any
+
 	if err := json.Unmarshal(gotBytes, &got); err != nil {
 		t.Fatalf("unmarshal generated json: %v", err)
 	}
@@ -42,16 +46,19 @@ func TestGenerateExampleJSONAllMode(t *testing.T) {
 	}
 }
 
+// TestGenerateExampleJSONRequiredMode checks omission of optional properties.
 func TestGenerateExampleJSONRequiredMode(t *testing.T) {
 	t.Parallel()
 
 	schema := buildExampleSchemaFixture(t)
-	gotBytes, err := GenerateExampleJSON(schema, ExampleModeRequired)
+
+	gotBytes, err := GenerateExample(schema, ExampleOptions{Mode: ExampleModeRequired})
 	if err != nil {
-		t.Fatalf("GenerateExampleJSON: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
 
 	var got map[string]any
+
 	if err := json.Unmarshal(gotBytes, &got); err != nil {
 		t.Fatalf("unmarshal generated json: %v", err)
 	}
@@ -68,13 +75,15 @@ func TestGenerateExampleJSONRequiredMode(t *testing.T) {
 	}
 }
 
+// TestGenerateExampleYAMLRequiredMode checks required properties in annotated YAML.
 func TestGenerateExampleYAMLRequiredMode(t *testing.T) {
 	t.Parallel()
 
 	schema := buildExampleSchemaFixture(t)
-	gotBytes, err := GenerateExampleYAML(schema, ExampleModeRequired)
+
+	gotBytes, err := GenerateExample(schema, ExampleOptions{Format: ExampleFormatYAML, Mode: ExampleModeRequired})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAML: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
 
 	got := string(gotBytes)
@@ -89,6 +98,7 @@ func TestGenerateExampleYAMLRequiredMode(t *testing.T) {
 	assertNotContains(t, got, "count:")
 }
 
+// TestYAMLNumberSerializationPreservesJSONLexemes checks precision across JSON and YAML encoding.
 func TestYAMLNumberSerializationPreservesJSONLexemes(t *testing.T) {
 	t.Parallel()
 
@@ -116,11 +126,13 @@ func TestYAMLNumberSerializationPreservesJSONLexemes(t *testing.T) {
 			t.Fatalf("YAML output %q does not contain %q", output, value)
 		}
 	}
+
 	if strings.Contains(output, `"9007199254740993"`) {
 		t.Fatalf("large integer was encoded as a YAML string: %q", output)
 	}
 }
 
+// TestGenerateExampleYAMLCommentsIncludeEnumValues checks enum annotations alongside generated values.
 func TestGenerateExampleYAMLCommentsIncludeEnumValues(t *testing.T) {
 	t.Parallel()
 
@@ -134,14 +146,15 @@ func TestGenerateExampleYAMLCommentsIncludeEnumValues(t *testing.T) {
 		},
 	})
 
-	gotBytes, err := GenerateExampleYAML(schema, ExampleModeAll)
+	gotBytes, err := GenerateExample(schema, ExampleOptions{Format: ExampleFormatYAML, Mode: ExampleModeAll})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAML: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
 
 	assertContains(t, string(gotBytes), "# Allowed values: safe, fast, debug")
 }
 
+// TestGenerateExampleYAMLDisableCommentsKeepsXOrder preserves key order when annotations are disabled.
 func TestGenerateExampleYAMLDisableCommentsKeepsXOrder(t *testing.T) {
 	t.Parallel()
 
@@ -159,27 +172,31 @@ func TestGenerateExampleYAMLDisableCommentsKeepsXOrder(t *testing.T) {
 		},
 	})
 
-	gotBytes, err := GenerateExampleYAMLWithOptions(schema, ExampleModeAll, ExampleOptions{
-		YAMLComments: YAMLCommentPolicy{
-			Titles:       boolPointer(false),
-			Descriptions: boolPointer(false),
-			Defaults:     boolPointer(false),
-			Enums:        boolPointer(false),
+	gotBytes, err := GenerateExample(schema, ExampleOptions{
+		Format: ExampleFormatYAML,
+		YAMLComments: &YAMLCommentPolicy{
+			Titles:       new(false),
+			Descriptions: new(false),
+			Defaults:     new(false),
+			Enums:        new(false),
 			Examples:     YAMLCommentExamplesNone,
 		},
 	})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAMLWithOptions: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
 
 	got := strings.TrimSpace(string(gotBytes))
 	want := "second: <string>\nfirst: <string>"
+
 	if got != want {
 		t.Fatalf("unexpected generated yaml:\n%s\nwant:\n%s", got, want)
 	}
+
 	assertNotContains(t, got, "#")
 }
 
+// TestGenerateExampleYAMLCommentPolicy checks independent annotation switches.
 func TestGenerateExampleYAMLCommentPolicy(t *testing.T) {
 	t.Parallel()
 
@@ -208,15 +225,17 @@ func TestGenerateExampleYAMLCommentPolicy(t *testing.T) {
 		},
 	})
 
-	gotBytes, err := GenerateExampleYAMLWithOptions(schema, ExampleModeAll, ExampleOptions{
-		YAMLComments: YAMLCommentPolicy{
+	gotBytes, err := GenerateExample(schema, ExampleOptions{
+		Format: ExampleFormatYAML,
+		YAMLComments: &YAMLCommentPolicy{
 			Examples:      YAMLCommentExamplesAll,
 			ExampleFormat: YAMLCommentFormatBlock,
 		},
 	})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAML: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	got := string(gotBytes)
 	for _, marker := range []string{
 		"# Settings",
@@ -231,18 +250,20 @@ func TestGenerateExampleYAMLCommentPolicy(t *testing.T) {
 		assertContains(t, got, marker)
 	}
 
-	withoutExamples, err := GenerateExampleYAMLWithOptions(schema, ExampleModeAll, ExampleOptions{
-		YAMLComments: YAMLCommentPolicy{
-			Titles:       boolPointer(false),
-			Descriptions: boolPointer(true),
-			Defaults:     boolPointer(false),
-			Enums:        boolPointer(true),
+	withoutExamples, err := GenerateExample(schema, ExampleOptions{
+		Format: ExampleFormatYAML,
+		YAMLComments: &YAMLCommentPolicy{
+			Titles:       new(false),
+			Descriptions: new(true),
+			Defaults:     new(false),
+			Enums:        new(true),
 			Examples:     YAMLCommentExamplesNone,
 		},
 	})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAMLWithOptions: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	withoutExamplesText := string(withoutExamples)
 	assertNotContains(t, withoutExamplesText, "# Settings")
 	assertContains(t, withoutExamplesText, "# Runtime settings.")
@@ -252,6 +273,7 @@ func TestGenerateExampleYAMLCommentPolicy(t *testing.T) {
 	assertContains(t, withoutExamplesText, "enabled: false")
 }
 
+// TestGenerateExampleYAMLCommentPolicyExamplesAndValues checks example selection and value formatting.
 func TestGenerateExampleYAMLCommentPolicyExamplesAndValues(t *testing.T) {
 	t.Parallel()
 
@@ -269,15 +291,17 @@ func TestGenerateExampleYAMLCommentPolicyExamplesAndValues(t *testing.T) {
 		},
 	})
 
-	gotBytes, err := GenerateExampleYAMLWithOptions(schema, ExampleModeAll, ExampleOptions{
-		YAMLComments: YAMLCommentPolicy{
+	gotBytes, err := GenerateExample(schema, ExampleOptions{
+		Format: ExampleFormatYAML,
+		YAMLComments: &YAMLCommentPolicy{
 			Examples:      YAMLCommentExamplesAll,
 			ExampleFormat: YAMLCommentFormatInline,
 		},
 	})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAMLWithOptions: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	got := string(gotBytes)
 	assertContains(t, got, `# Example: ""`)
 	assertContains(t, got, `# Allowed values: "", false, 0`)
@@ -285,6 +309,7 @@ func TestGenerateExampleYAMLCommentPolicyExamplesAndValues(t *testing.T) {
 	assertContains(t, got, "value: \"\"")
 }
 
+// TestGenerateExampleYAMLCommentsFollowOneOfBranch uses annotations from the selected branch.
 func TestGenerateExampleYAMLCommentsFollowOneOfBranch(t *testing.T) {
 	t.Parallel()
 
@@ -321,10 +346,11 @@ func TestGenerateExampleYAMLCommentsFollowOneOfBranch(t *testing.T) {
 		},
 	})
 
-	gotBytes, err := GenerateExampleYAML(schema, ExampleModeAll)
+	gotBytes, err := GenerateExample(schema, ExampleOptions{Format: ExampleFormatYAML, Mode: ExampleModeAll})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAML: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	got := string(gotBytes)
 	for _, marker := range []string{
 		"# Alpha value",
@@ -334,10 +360,12 @@ func TestGenerateExampleYAMLCommentsFollowOneOfBranch(t *testing.T) {
 	} {
 		assertContains(t, got, marker)
 	}
+
 	assertNotContains(t, got, "Beta value")
 	assertNotContains(t, got, "Value used by beta.")
 }
 
+// TestGenerateExampleYAMLCommentsOmitAmbiguousAnyOfAnnotations avoids attributing a value to an ambiguous branch.
 func TestGenerateExampleYAMLCommentsOmitAmbiguousAnyOfAnnotations(t *testing.T) {
 	t.Parallel()
 
@@ -373,10 +401,11 @@ func TestGenerateExampleYAMLCommentsOmitAmbiguousAnyOfAnnotations(t *testing.T) 
 		},
 	})
 
-	gotBytes, err := GenerateExampleYAML(schema, ExampleModeAll)
+	gotBytes, err := GenerateExample(schema, ExampleOptions{Format: ExampleFormatYAML, Mode: ExampleModeAll})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAML: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	got := string(gotBytes)
 	for _, marker := range []string{
 		"First value",
@@ -389,6 +418,7 @@ func TestGenerateExampleYAMLCommentsOmitAmbiguousAnyOfAnnotations(t *testing.T) 
 	}
 }
 
+// TestGenerateExampleYAMLTraversesDynamicMapsAndArrayTuples checks annotations on dynamic keys and positional items.
 func TestGenerateExampleYAMLTraversesDynamicMapsAndArrayTuples(t *testing.T) {
 	t.Parallel()
 
@@ -449,15 +479,17 @@ func TestGenerateExampleYAMLTraversesDynamicMapsAndArrayTuples(t *testing.T) {
 		},
 	})
 
-	gotBytes, err := GenerateExampleYAMLWithOptions(modernSchema, ExampleModeAll, ExampleOptions{
-		YAMLComments: YAMLCommentPolicy{
+	gotBytes, err := GenerateExample(modernSchema, ExampleOptions{
+		Format: ExampleFormatYAML,
+		YAMLComments: &YAMLCommentPolicy{
 			Examples:      YAMLCommentExamplesNone,
 			ExampleFormat: YAMLCommentFormatBlock,
 		},
 	})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAMLWithOptions: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	got := string(gotBytes)
 	for _, marker := range []string{
 		"# Pattern value",
@@ -491,12 +523,14 @@ func TestGenerateExampleYAMLTraversesDynamicMapsAndArrayTuples(t *testing.T) {
 		},
 	})
 
-	gotBytes, err = GenerateExampleYAMLWithOptions(legacySchema, ExampleModeAll, ExampleOptions{
-		YAMLComments: YAMLCommentPolicy{Examples: YAMLCommentExamplesNone},
+	gotBytes, err = GenerateExample(legacySchema, ExampleOptions{
+		Format:       ExampleFormatYAML,
+		YAMLComments: &YAMLCommentPolicy{Examples: YAMLCommentExamplesNone},
 	})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAMLWithOptions legacy: %v", err)
+		t.Fatalf("GenerateExample legacy: %v", err)
 	}
+
 	got = string(gotBytes)
 	for _, marker := range []string{
 		"# Legacy first name",
@@ -507,6 +541,7 @@ func TestGenerateExampleYAMLTraversesDynamicMapsAndArrayTuples(t *testing.T) {
 	}
 }
 
+// TestGenerateExampleYAMLCommentValuesPreserveText preserves scalar text in generated annotations.
 func TestGenerateExampleYAMLCommentValuesPreserveText(t *testing.T) {
 	t.Parallel()
 
@@ -520,12 +555,14 @@ func TestGenerateExampleYAMLCommentValuesPreserveText(t *testing.T) {
 		},
 	})
 
-	gotBytes, err := GenerateExampleYAMLWithOptions(schema, ExampleModeAll, ExampleOptions{})
+	gotBytes, err := GenerateExample(schema, ExampleOptions{Format: ExampleFormatYAML})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAMLWithOptions: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
+
 	got := string(gotBytes)
 	assertContains(t, got, `# Default: # literal false: 0 "quoted": yes`)
+
 	for _, marker := range []string{
 		"value: |-",
 		"  # literal",
@@ -536,6 +573,7 @@ func TestGenerateExampleYAMLCommentValuesPreserveText(t *testing.T) {
 	}
 }
 
+// TestNormalizeYAMLCommentPreservesInternalBlankLines keeps paragraph boundaries during normalization.
 func TestNormalizeYAMLCommentPreservesInternalBlankLines(t *testing.T) {
 	t.Parallel()
 
@@ -556,6 +594,7 @@ func TestNormalizeYAMLCommentPreservesInternalBlankLines(t *testing.T) {
 	}
 }
 
+// TestGenerateExampleYAMLPreservesParagraphComments checks multiline prose in emitted comments.
 func TestGenerateExampleYAMLPreservesParagraphComments(t *testing.T) {
 	t.Parallel()
 
@@ -569,16 +608,21 @@ func TestGenerateExampleYAMLPreservesParagraphComments(t *testing.T) {
 		},
 	})
 
-	output, err := GenerateExampleYAMLWithOptions(schema, ExampleModeAll, ExampleOptions{
-		YAMLComments: YAMLCommentPolicy{Spacing: YAMLCommentSpacingFull},
+	output, err := GenerateExample(schema, ExampleOptions{
+		Format:       ExampleFormatYAML,
+		YAMLComments: &YAMLCommentPolicy{Spacing: YAMLCommentSpacingFull},
 	})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAML: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
 
-	assertContains(t, string(output), "# first paragraph\n#\n# second paragraph\nvalue: <string>")
+	assertContains(t, string(output), `# first paragraph
+#
+# second paragraph
+value: <string>`)
 }
 
+// TestGenerateExampleYAMLFullSpacingSeparatesAnnotations checks annotation boundaries in full spacing mode.
 func TestGenerateExampleYAMLFullSpacingSeparatesAnnotations(t *testing.T) {
 	t.Parallel()
 
@@ -593,26 +637,33 @@ func TestGenerateExampleYAMLFullSpacingSeparatesAnnotations(t *testing.T) {
 		},
 	})
 
-	output, err := GenerateExampleYAMLWithOptions(schema, ExampleModeAll, ExampleOptions{
-		YAMLComments: YAMLCommentPolicy{Spacing: YAMLCommentSpacingFull},
+	output, err := GenerateExample(schema, ExampleOptions{
+		Format:       ExampleFormatYAML,
+		YAMLComments: &YAMLCommentPolicy{Spacing: YAMLCommentSpacingFull},
 	})
 	if err != nil {
-		t.Fatalf("GenerateExampleYAMLWithOptions: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
 
-	assertContains(t, string(output), "# Description.\n#\n# Default: default\nvalue: default")
+	assertContains(t, string(output), `# Description.
+#
+# Default: default
+value: default`)
 }
 
+// TestGenerateExampleJSONModeValidation rejects unsupported property selection modes.
 func TestGenerateExampleJSONModeValidation(t *testing.T) {
 	t.Parallel()
 
 	schema := buildExampleSchemaFixture(t)
-	_, err := GenerateExampleJSON(schema, "broken")
+	_, err := GenerateExample(schema, ExampleOptions{Mode: "broken"})
+
 	if !errors.Is(err, ErrUnknownExampleMode) {
 		t.Fatalf("expected ErrUnknownExampleMode, got: %v", err)
 	}
 }
 
+// TestGenerateExampleJSONSupportsLocalDefinitionRefs checks resolution of local definitions.
 func TestGenerateExampleJSONSupportsLocalDefinitionRefs(t *testing.T) {
 	t.Parallel()
 
@@ -631,9 +682,9 @@ func TestGenerateExampleJSONSupportsLocalDefinitionRefs(t *testing.T) {
 		},
 	})
 
-	data, err := GenerateExampleJSON(schema, ExampleModeRequired)
+	data, err := GenerateExample(schema, ExampleOptions{Mode: ExampleModeRequired})
 	if err != nil {
-		t.Fatalf("GenerateExampleJSON: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
 
 	if strings.TrimSpace(string(data)) != "{\n  \"name\": \"<string>\"\n}" {
@@ -641,6 +692,7 @@ func TestGenerateExampleJSONSupportsLocalDefinitionRefs(t *testing.T) {
 	}
 }
 
+// TestGenerateExampleJSONArrayUsesItemsExamples checks item samples in generated arrays.
 func TestGenerateExampleJSONArrayUsesItemsExamples(t *testing.T) {
 	t.Parallel()
 
@@ -662,12 +714,13 @@ func TestGenerateExampleJSONArrayUsesItemsExamples(t *testing.T) {
 		},
 	})
 
-	gotBytes, err := GenerateExampleJSON(schema, ExampleModeAll)
+	gotBytes, err := GenerateExample(schema, ExampleOptions{})
 	if err != nil {
-		t.Fatalf("GenerateExampleJSON: %v", err)
+		t.Fatalf("GenerateExample: %v", err)
 	}
 
 	var got map[string]any
+
 	if err := json.Unmarshal(gotBytes, &got); err != nil {
 		t.Fatalf("unmarshal generated json: %v", err)
 	}
@@ -675,6 +728,38 @@ func TestGenerateExampleJSONArrayUsesItemsExamples(t *testing.T) {
 	want := []any{"czech", "russian"}
 	if !reflect.DeepEqual(got["languages"], want) {
 		t.Fatalf("languages example mismatch\ngot:  %#v\nwant: %#v", got["languages"], want)
+	}
+}
+
+// TestExampleOptions checks defaults and keeps caller-owned YAML settings intact.
+func TestExampleOptions(t *testing.T) {
+	t.Parallel()
+
+	schema := buildExampleSchemaFixture(t)
+
+	defaultJSON, err := GenerateExample(schema, ExampleOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	explicit, err := GenerateExample(schema, ExampleOptions{Mode: ExampleModeAll, Format: ExampleFormatJSON})
+	if err != nil || !bytes.Equal(defaultJSON, explicit) {
+		t.Fatalf("default JSON differs from explicit options: %v", err)
+	}
+
+	policy := YAMLCommentPolicy{Titles: new(false)}
+	original := policy
+
+	if _, err := GenerateExample(schema, ExampleOptions{Format: ExampleFormatYAML, YAMLComments: &policy}); err != nil {
+		t.Fatal(err)
+	}
+
+	if policy != original {
+		t.Fatal("generation changed the caller's comment policy")
+	}
+
+	if _, err := GenerateExample(schema, ExampleOptions{Format: "text"}); !errors.Is(err, ErrUnknownExampleFormat) {
+		t.Fatalf("unexpected format error: %v", err)
 	}
 }
 

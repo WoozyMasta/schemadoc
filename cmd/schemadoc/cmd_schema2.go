@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
@@ -10,7 +10,7 @@ import (
 
 // Execute runs schema2doc subcommand.
 func (command *schemaToDocCommand) Execute(_ []string) error {
-	return command.runner.runSchemaToDoc(command.Args.Input, markdownRenderRequest{
+	return command.runner.runSchemaToDoc(command.Args.Input, &markdownRenderRequest{
 		TemplateName:         command.TemplateFlags.TemplateName,
 		Title:                command.RenderFlags.Title,
 		Description:          command.RenderFlags.Description,
@@ -61,7 +61,8 @@ func (command *schemaToYAMLCommand) Execute(_ []string) error {
 		command.Args.Input,
 		command.Args.Output,
 		exampleOutputOptions{
-			YAML: yamlOutputFromFlags(command.YAMLFlags),
+			SourceRawPath: command.SourceRawPath,
+			YAML:          yamlOutputFromFlags(command.YAMLFlags),
 		},
 	)
 }

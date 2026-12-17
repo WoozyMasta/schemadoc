@@ -1,0 +1,1516 @@
+{
+  "$defs": {
+    "Config": {
+      "additionalProperties": false,
+      "description": "Config describes one build document with stage order mod2schema -\u003e mod2doc -\u003e mod2json -\u003e mod2yaml -\u003e merge -\u003e schema2json -\u003e schema2doc -\u003e schema2yaml.",
+      "properties": {
+        "check": {
+          "anyOf": [
+            {
+              "description": "Check enables validation mode for all stages in the document.\nWhen true, build compares generated outputs with existing files and fails on first mismatch instead of rewriting files. This is intended for CI to ensure generated files are up to date.",
+              "type": "boolean",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MergeStage",
+              "description": "Merge applies import/patch actions over current `schema` file.\nWhen both mod2schema and merge are declared, merge always runs after mod2schema. Use it to import shared definitions or patch fragments from other schema files.",
+              "x-order": "20"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mod2doc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mod2DocStage",
+              "description": "Mod2Doc renders documentation directly from the sibling mod2schema Go target.\nRequires mod2schema in the same document and runs immediately after it. Uses raw Go comments by default and does not read the working schema or merge results.",
+              "x-order": "15"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mod2json": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Schema2JSONStage",
+              "description": "Mod2JSON generates a JSON example directly from the sibling mod2schema Go target before merge.",
+              "x-order": "16"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mod2schema": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mod2SchemaStage",
+              "description": "Mod2Schema generates JSON Schema from a Go type and writes it to `schema`.\nWhen declared, this stage always runs first. Use it when schema must be generated from source code before merge/export stages.",
+              "x-order": "10"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mod2yaml": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mod2YAMLStage",
+              "description": "Mod2YAML generates a YAML example directly from the sibling mod2schema Go target before merge.",
+              "x-order": "17"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema": {
+          "anyOf": [
+            {
+              "description": "Schema is working schema path for the whole document pipeline.\n`build` writes mod2schema output to this file, `merge` mutates this file in place, and schema2* stages read from this file as input. Use relative path for repository-local workflows, or absolute path for CI/temp directories.",
+              "examples": [
+                "schema.json",
+                "build/schema/config.schema.json"
+              ],
+              "minLength": 1,
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema2doc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Schema2DocStage",
+              "description": "Schema2Doc renders documentation (list/table/html) from current `schema`.\nUse this stage for user-facing reference docs committed to repository.",
+              "x-order": "40"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema2json": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Schema2JSONStage",
+              "description": "Schema2JSON generates JSON example payload from current `schema`.\nThis stage is useful for machine-readable fixtures and JSON examples in repositories, tests, and CI artifacts.",
+              "x-order": "30"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema2yaml": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Schema2YAMLStage",
+              "description": "Schema2YAML generates YAML example payload from current `schema`.\nThis stage is useful for human-readable config examples and snippets.",
+              "x-order": "50"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "JSONOutputOptions": {
+      "additionalProperties": false,
+      "description": "JSONOutputOptions configures JSON output formatting.",
+      "properties": {
+        "indent": {
+          "anyOf": [
+            {
+              "default": 2,
+              "description": "Indent sets indentation width for one nesting level.\nFor `space`, this is number of spaces. For `tab`, this is number of tabs.",
+              "minimum": 1,
+              "type": "integer",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "indent_type": {
+          "anyOf": [
+            {
+              "default": "space",
+              "description": "IndentType sets indentation character for pretty JSON.\n`space` uses spaces. `tab` uses tabs.",
+              "enum": [
+                "space",
+                "tab"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minify": {
+          "anyOf": [
+            {
+              "description": "Minify enables compact one-line JSON output without indentation.",
+              "type": "boolean",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MergeImport": {
+      "additionalProperties": false,
+      "description": "MergeImport describes one high-level definition import action.",
+      "properties": {
+        "conflict": {
+          "anyOf": [
+            {
+              "default": "error",
+              "description": "Conflict sets behavior when target definition with same name already exists.",
+              "enum": [
+                "replace",
+                "merge",
+                "keep",
+                "error"
+              ],
+              "type": "string",
+              "x-order": "5"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "file": {
+          "anyOf": [
+            {
+              "description": "File is source schema path from which definitions are imported.",
+              "examples": [
+                "schemas/common.schema.json"
+              ],
+              "minLength": 1,
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rename": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MergeImportRename",
+              "description": "Rename configures how imported definition names are transformed.\nUseful when source and target schemas use different naming conventions or when name collisions must be avoided.",
+              "x-order": "4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_defs": {
+          "anyOf": [
+            {
+              "default": "/$defs",
+              "description": "SourceDefs selects source object used as definition map.\nImport reads all direct child keys from this pointer and treats each key as one definition name to import.",
+              "examples": [
+                "/components/schemas"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_defs": {
+          "anyOf": [
+            {
+              "default": "/$defs",
+              "description": "TargetDefs selects destination object for imported definitions.\nUse this when project keeps reusable definitions outside default `/$defs` or when imported definitions must be isolated under dedicated subtree.",
+              "examples": [
+                "/components/schemas",
+                "/$defs/imported"
+              ],
+              "type": "string",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MergeImportRename": {
+      "additionalProperties": false,
+      "description": "MergeImportRename configures imported definition name rewrite.",
+      "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "default": "none",
+              "description": "Mode selects rename strategy.\n- `none` keeps original names.\n- `prefix` prepends `value`.\n- `suffix` appends `value`.",
+              "enum": [
+                "none",
+                "prefix",
+                "suffix"
+              ],
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "description": "Value is prefix or suffix text used by selected rename mode.",
+              "examples": [
+                "model_",
+                "_shared"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MergeOp": {
+      "additionalProperties": false,
+      "description": "MergeOp configures merge strategy for one patch action.",
+      "properties": {
+        "array": {
+          "anyOf": [
+            {
+              "default": "replace",
+              "description": "Array selects array behavior for deep-merge operations. It controls whether arrays are replaced, appended, or appended uniquely.",
+              "enum": [
+                "replace",
+                "append",
+                "append-unique"
+              ],
+              "type": "string",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "node": {
+          "anyOf": [
+            {
+              "default": "replace",
+              "description": "Node selects primary operation for target node.\n- `replace` replaces target node with source node.\n- `merge` deep-merges source into target.\n- `merge-defs` merges fields of source object into target object.",
+              "enum": [
+                "replace",
+                "merge",
+                "merge-defs"
+              ],
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "object": {
+          "anyOf": [
+            {
+              "default": "merge",
+              "description": "Object selects object behavior for deep-merge operations. It controls whether source object members are merged or replace the target.",
+              "enum": [
+                "merge",
+                "replace"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MergePatch": {
+      "additionalProperties": false,
+      "description": "MergePatch describes one low-level merge action.",
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "description": "File is source schema path used by this action.",
+              "examples": [
+                "schemas/common.schema.json"
+              ],
+              "minLength": 1,
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "op": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MergeOp",
+              "description": "Op controls merge behavior for selected source and target nodes.",
+              "x-order": "4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "description": "Source points to source node in source schema.\nEmpty value means source schema root.",
+              "examples": [
+                "/$defs/CommonConfig"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "description": "Target points to destination node in working schema.\nEmpty value means working schema root.",
+              "examples": [
+                "/$defs/CommonConfig",
+                "/properties/spec"
+              ],
+              "type": "string",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MergeStage": {
+      "additionalProperties": false,
+      "description": "MergeStage describes merge execution over working schema.",
+      "properties": {
+        "imports": {
+          "anyOf": [
+            {
+              "description": "Imports lists high-level definition imports applied in order.\nEach item imports entries from source defs object (for example `/$defs`) into target defs object in current `schema` (also usually `/$defs`). This is the convenient way to \"pull shared type definitions\" from other schema files without writing many manual patches.",
+              "items": {
+                "$ref": "#/$defs/MergeImport"
+              },
+              "type": "array",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patches": {
+          "anyOf": [
+            {
+              "description": "Patches lists low-level merge actions applied in order.\nEach patch copies or merges one source node from another schema file into current `schema`. Items are applied top-to-bottom; later patches can overwrite results of earlier patches.",
+              "items": {
+                "$ref": "#/$defs/MergePatch"
+              },
+              "type": "array",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prune_unreachable_defs": {
+          "anyOf": [
+            {
+              "description": "PruneUnreachableDefs removes unreachable `$defs` entries after merge.",
+              "type": "boolean",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Mod2DocStage": {
+      "additionalProperties": false,
+      "description": "Mod2DocStage describes documentation generation directly from Go source.",
+      "properties": {
+        "comments": {
+          "anyOf": [
+            {
+              "default": "raw",
+              "description": "Comments selects Go comment normalization independently of mod2schema.comments. Empty means raw; source and other source analysis settings come from mod2schema.",
+              "enum": [
+                "raw",
+                "plain"
+              ],
+              "type": "string",
+              "x-order": "15"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "anyOf": [
+            {
+              "description": "Description overrides top-level document description.",
+              "examples": [
+                "Generated by CI pipeline."
+              ],
+              "type": "string",
+              "x-order": "5"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "footer": {
+          "anyOf": [
+            {
+              "default": false,
+              "description": "Footer includes schemadoc version metadata in rendered documentation.",
+              "type": "boolean",
+              "x-order": "12"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "format": {
+          "anyOf": [
+            {
+              "description": "Format selects embedded example format for doc template.\nEmpty value disables embedded example block.",
+              "enum": [
+                "json",
+                "yaml"
+              ],
+              "type": "string",
+              "x-order": "8"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hide_extra_keywords": {
+          "anyOf": [
+            {
+              "description": "HideExtraKeywords disables \"Other keywords\" attribute row in rendered docs.\nInternal keywords such as `x-order` are hidden regardless of this option.",
+              "type": "boolean",
+              "x-order": "10"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "json": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JSONOutputOptions",
+              "description": "JSON configures embedded JSON example formatting.\nUsed when `format: json`.",
+              "x-order": "11"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "list_marker": {
+          "anyOf": [
+            {
+              "default": "*",
+              "description": "ListMarker controls unordered list marker normalization in rendered documents.",
+              "enum": [
+                "-",
+                "*"
+              ],
+              "type": "string",
+              "x-order": "6"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "default": "all",
+              "description": "Mode prefers more (`all`) or fewer (`required`) optional properties.",
+              "enum": [
+                "all",
+                "required"
+              ],
+              "type": "string",
+              "x-order": "7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "description": "Output is document output path.\nWhen empty, build derives output from `schema` path and template metadata. Builtin list and table templates keep `.list` and `.table` suffixes; custom templates use their declared `output.extension` directly.",
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "show_internal_keywords": {
+          "anyOf": [
+            {
+              "description": "ShowInternalKeywords includes renderer-specific schema keywords in rendered docs.",
+              "type": "boolean",
+              "x-order": "11"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_path": {
+          "anyOf": [
+            {
+              "description": "SourcePath overrides the source path shown in document metadata.\nIt does not affect the working schema file or schema processing.",
+              "examples": [
+                "docs/config.schema.json"
+              ],
+              "type": "string",
+              "x-order": "13"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_raw_path": {
+          "anyOf": [
+            {
+              "description": "SourceRawPath overrides the raw schema URL shown in document metadata.\nWhen empty, schemadoc derives the URL from SourcePath and the schema `$id` when possible.",
+              "examples": [
+                "https://raw.githubusercontent.com/acme/project/HEAD/schema.json"
+              ],
+              "format": "uri",
+              "type": "string",
+              "x-order": "14"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "template": {
+          "anyOf": [
+            {
+              "default": "list",
+              "description": "Template selects built-in document template.",
+              "enum": [
+                "list",
+                "table",
+                "html"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "template_file": {
+          "anyOf": [
+            {
+              "description": "TemplateFile points to custom template file and overrides `template`.\nUse this for project-specific layout and branding.",
+              "examples": [
+                "templates/custom.md.gotmpl"
+              ],
+              "type": "string",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "description": "Title overrides top-level document heading.",
+              "examples": [
+                "schema reference",
+                "Project Config Reference"
+              ],
+              "type": "string",
+              "x-order": "4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wrap": {
+          "anyOf": [
+            {
+              "default": 80,
+              "description": "Wrap sets wrap width for plain-text description blocks.",
+              "minimum": 1,
+              "type": "integer",
+              "x-order": "9"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yaml": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/YAMLOutputOptions",
+              "description": "YAML configures embedded YAML example formatting.\nUsed when `format: yaml`.",
+              "x-order": "12"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Mod2SchemaStage": {
+      "additionalProperties": false,
+      "description": "Mod2SchemaStage describes schema generation from one Go type.",
+      "properties": {
+        "comments": {
+          "anyOf": [
+            {
+              "default": "raw",
+              "description": "Comments selects raw Go comments or canonical plain text for schema descriptions.",
+              "enum": [
+                "raw",
+                "plain"
+              ],
+              "type": "string",
+              "x-order": "7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "examples": {
+          "anyOf": [
+            {
+              "description": "Examples points to a JSON or YAML mapping from Definition.property to a single sample value.",
+              "examples": [
+                "examples.yaml"
+              ],
+              "minLength": 1,
+              "type": "string",
+              "x-order": "10"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "json": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JSONOutputOptions",
+              "description": "JSON configures formatting of generated schema file.",
+              "x-order": "6"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key_namer": {
+          "anyOf": [
+            {
+              "default": "none",
+              "description": "KeyNamer controls fallback field-name strategy when struct field has no explicit `json` tag.",
+              "enum": [
+                "none",
+                "snake",
+                "kebab",
+                "lower"
+              ],
+              "type": "string",
+              "x-order": "4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "module": {
+          "anyOf": [
+            {
+              "default": ".",
+              "description": "Module selects a Go module.\nLocal mode: existing directory on disk with go.mod. Remote mode: module path with explicit version suffix (`@vX.Y.Z` or `@latest`).",
+              "examples": [
+                "../project",
+                "github.com/acme/project@v1.2.3"
+              ],
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "package": {
+          "anyOf": [
+            {
+              "description": "Package is import path where target type is declared.\nKeep empty when type is declared in module root package.",
+              "examples": [
+                "github.com/acme/project/pkg/config"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "root_id": {
+          "anyOf": [
+            {
+              "description": "RootID overrides the automatically generated root `$id` in the output JSON Schema. It must be an absolute URI without a fragment. Leave it empty to use the generator's default.",
+              "examples": [
+                "https://example.com/schema.json"
+              ],
+              "format": "uri",
+              "type": "string",
+              "x-order": "5"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tags": {
+          "anyOf": [
+            {
+              "default": "compact",
+              "description": "Tags selects the schema tag syntax inherited by mod2doc.",
+              "enum": [
+                "compact",
+                "separate",
+                "description"
+              ],
+              "type": "string",
+              "x-order": "8"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "description": "Type names the root Go type.",
+              "examples": [
+                "Config",
+                "RuntimeOptions"
+              ],
+              "minLength": 1,
+              "type": "string",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type_namer": {
+          "anyOf": [
+            {
+              "default": "package",
+              "description": "TypeNamer controls external definition names; target-package types keep their names.\nPackage mode preserves package-base prefixes and rejects naming collisions. Full mode adds the sanitized full import path and a stable SHA-256 suffix. The sibling mod2doc stage inherits this setting.",
+              "enum": [
+                "package",
+                "full"
+              ],
+              "type": "string",
+              "x-order": "9"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Mod2YAMLStage": {
+      "additionalProperties": false,
+      "description": "Mod2YAMLStage configures YAML generation from the sibling Go target.",
+      "properties": {
+        "comments": {
+          "anyOf": [
+            {
+              "default": "raw",
+              "description": "Comments selects raw or plain Go comments independently of mod2schema.",
+              "enum": [
+                "raw",
+                "plain"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "default": "all",
+              "description": "Mode prefers more (`all`) or fewer (`required`) optional properties.",
+              "enum": [
+                "all",
+                "required"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "description": "Output is output file path.\nWhen empty, build derives output from `schema` path:\n- schema2yaml -\u003e `\u003cschema-base\u003e.yaml`",
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_raw_path": {
+          "anyOf": [
+            {
+              "description": "SourceRawPath sets the schema URL in the YAML language server comment. Without it, schema2yaml infers the location and mod2yaml omits the comment.",
+              "examples": [
+                "https://example.com/schema.json"
+              ],
+              "format": "uri",
+              "type": "string",
+              "x-order": "4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yaml": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/YAMLOutputOptions",
+              "description": "YAML configures output formatting/comments for schema2yaml.",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Schema2DocStage": {
+      "additionalProperties": false,
+      "description": "Schema2DocStage describes documentation generation from working schema.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "description": "Description overrides top-level document description.",
+              "examples": [
+                "Generated by CI pipeline."
+              ],
+              "type": "string",
+              "x-order": "5"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "footer": {
+          "anyOf": [
+            {
+              "default": false,
+              "description": "Footer includes schemadoc version metadata in rendered documentation.",
+              "type": "boolean",
+              "x-order": "12"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "format": {
+          "anyOf": [
+            {
+              "description": "Format selects embedded example format for doc template.\nEmpty value disables embedded example block.",
+              "enum": [
+                "json",
+                "yaml"
+              ],
+              "type": "string",
+              "x-order": "8"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hide_extra_keywords": {
+          "anyOf": [
+            {
+              "description": "HideExtraKeywords disables \"Other keywords\" attribute row in rendered docs.\nInternal keywords such as `x-order` are hidden regardless of this option.",
+              "type": "boolean",
+              "x-order": "10"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "json": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JSONOutputOptions",
+              "description": "JSON configures embedded JSON example formatting.\nUsed when `format: json`.",
+              "x-order": "11"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "list_marker": {
+          "anyOf": [
+            {
+              "default": "*",
+              "description": "ListMarker controls unordered list marker normalization in rendered documents.",
+              "enum": [
+                "-",
+                "*"
+              ],
+              "type": "string",
+              "x-order": "6"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "default": "all",
+              "description": "Mode prefers more (`all`) or fewer (`required`) optional properties.",
+              "enum": [
+                "all",
+                "required"
+              ],
+              "type": "string",
+              "x-order": "7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "description": "Output is document output path.\nWhen empty, build derives output from `schema` path and template metadata. Builtin list and table templates keep `.list` and `.table` suffixes; custom templates use their declared `output.extension` directly.",
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "show_internal_keywords": {
+          "anyOf": [
+            {
+              "description": "ShowInternalKeywords includes renderer-specific schema keywords in rendered docs.",
+              "type": "boolean",
+              "x-order": "11"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_path": {
+          "anyOf": [
+            {
+              "description": "SourcePath overrides the source path shown in document metadata.\nIt does not affect the working schema file or schema processing.",
+              "examples": [
+                "docs/config.schema.json"
+              ],
+              "type": "string",
+              "x-order": "13"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_raw_path": {
+          "anyOf": [
+            {
+              "description": "SourceRawPath overrides the raw schema URL shown in document metadata.\nWhen empty, schemadoc derives the URL from SourcePath and the schema `$id` when possible.",
+              "examples": [
+                "https://raw.githubusercontent.com/acme/project/HEAD/schema.json"
+              ],
+              "format": "uri",
+              "type": "string",
+              "x-order": "14"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "template": {
+          "anyOf": [
+            {
+              "default": "list",
+              "description": "Template selects built-in document template.",
+              "enum": [
+                "list",
+                "table",
+                "html"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "template_file": {
+          "anyOf": [
+            {
+              "description": "TemplateFile points to custom template file and overrides `template`.\nUse this for project-specific layout and branding.",
+              "examples": [
+                "templates/custom.md.gotmpl"
+              ],
+              "type": "string",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "description": "Title overrides top-level document heading.",
+              "examples": [
+                "schema reference",
+                "Project Config Reference"
+              ],
+              "type": "string",
+              "x-order": "4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wrap": {
+          "anyOf": [
+            {
+              "default": 80,
+              "description": "Wrap sets wrap width for plain-text description blocks.",
+              "minimum": 1,
+              "type": "integer",
+              "x-order": "9"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yaml": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/YAMLOutputOptions",
+              "description": "YAML configures embedded YAML example formatting.\nUsed when `format: yaml`.",
+              "x-order": "12"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Schema2JSONStage": {
+      "additionalProperties": false,
+      "description": "Schema2JSONStage describes schema2json stage.",
+      "properties": {
+        "json": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JSONOutputOptions",
+              "description": "JSON configures output formatting for schema2json.",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "default": "all",
+              "description": "Mode prefers more (`all`) or fewer (`required`) optional properties.",
+              "enum": [
+                "all",
+                "required"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "description": "Output is output file path.\nWhen empty, build derives output from `schema` path:\n- schema2json -\u003e `\u003cschema-base\u003e.json`",
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Schema2YAMLStage": {
+      "additionalProperties": false,
+      "description": "Schema2YAMLStage describes schema2yaml stage.",
+      "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "default": "all",
+              "description": "Mode prefers more (`all`) or fewer (`required`) optional properties.",
+              "enum": [
+                "all",
+                "required"
+              ],
+              "type": "string",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "description": "Output is output file path.\nWhen empty, build derives output from `schema` path:\n- schema2yaml -\u003e `\u003cschema-base\u003e.yaml`",
+              "type": "string",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_raw_path": {
+          "anyOf": [
+            {
+              "description": "SourceRawPath sets the schema URL in the YAML language server comment. Without it, schema2yaml infers the location and mod2yaml omits the comment.",
+              "examples": [
+                "https://example.com/schema.json"
+              ],
+              "format": "uri",
+              "type": "string",
+              "x-order": "4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yaml": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/YAMLOutputOptions",
+              "description": "YAML configures output formatting/comments for schema2yaml.",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "YAMLCommentOptions": {
+      "additionalProperties": false,
+      "description": "YAMLCommentOptions configures independent schema annotation comments.",
+      "properties": {
+        "defaults": {
+          "anyOf": [
+            {
+              "default": true,
+              "description": "Defaults enables comments sourced from schema defaults.",
+              "type": "boolean",
+              "x-order": "3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "descriptions": {
+          "anyOf": [
+            {
+              "default": true,
+              "description": "Descriptions enables comments sourced from schema descriptions.",
+              "type": "boolean",
+              "x-order": "2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enums": {
+          "anyOf": [
+            {
+              "default": true,
+              "description": "Enums enables comments listing schema enum values.",
+              "type": "boolean",
+              "x-order": "4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "example_format": {
+          "anyOf": [
+            {
+              "default": "block",
+              "description": "ExampleFormat selects inline or block annotation value formatting.",
+              "enum": [
+                "inline",
+                "block"
+              ],
+              "type": "string",
+              "x-order": "6"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "examples": {
+          "anyOf": [
+            {
+              "default": "scalar",
+              "description": "Examples selects scalar, all, or no schema examples.",
+              "enum": [
+                "none",
+                "scalar",
+                "all"
+              ],
+              "type": "string",
+              "x-order": "5"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spacing": {
+          "anyOf": [
+            {
+              "description": "Spacing defaults to full for mod2yaml and compact for schema2yaml.",
+              "enum": [
+                "compact",
+                "full"
+              ],
+              "type": "string",
+              "x-order": "7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titles": {
+          "anyOf": [
+            {
+              "default": true,
+              "description": "Titles enables comments sourced from schema titles.",
+              "type": "boolean",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "YAMLOutputOptions": {
+      "additionalProperties": false,
+      "description": "YAMLOutputOptions configures YAML output formatting and comments.",
+      "properties": {
+        "comments": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/YAMLCommentOptions",
+                  "description": "Comments configures annotations above YAML keys. Use false to disable all annotations.",
+                  "x-order": "2"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "indent": {
+          "anyOf": [
+            {
+              "default": 2,
+              "description": "Indent sets YAML indentation width for one nesting level.",
+              "minimum": 1,
+              "type": "integer",
+              "x-order": "1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "urn:schemadoc:editor:v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Config"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "defaults": {
+          "$ref": "#/$defs/Config"
+        }
+      },
+      "required": [
+        "defaults"
+      ],
+      "type": "object"
+    }
+  ]
+}

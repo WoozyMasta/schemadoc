@@ -1,8 +1,9 @@
 schema: cmd/schemadoc/doc/config.schema.json
 mod2schema:
   module: .
-  package: github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg
+  package: github.com/woozymasta/schemadoc/cmd/schemadoc/internal/buildcfg
   type: Config
+  root_id: https://github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg/config
   comments: plain
 schema2json:
   mode: all
@@ -11,7 +12,7 @@ schema2yaml:
   mode: all
   output: cmd/schemadoc/doc/config.example.yaml
 mod2doc:
-  source_path: cmd/schemadoc/buildcfg/model.go
+  source_path: cmd/schemadoc/internal/buildcfg/model.go
   source_raw_path: https://raw.githubusercontent.com/woozymasta/schemadoc/HEAD/cmd/schemadoc/doc/config.schema.json
   title: schemadoc build - config reference
   template: list
@@ -22,11 +23,12 @@ mod2doc:
 schema: cmd/schemadoc/doc/config.schema.json
 mod2schema:
   module: .
-  package: github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg
+  package: github.com/woozymasta/schemadoc/cmd/schemadoc/internal/buildcfg
   type: Config
+  root_id: https://github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg/config
   comments: plain
 mod2doc:
-  source_path: cmd/schemadoc/buildcfg/model.go
+  source_path: cmd/schemadoc/internal/buildcfg/model.go
   source_raw_path: https://raw.githubusercontent.com/woozymasta/schemadoc/HEAD/cmd/schemadoc/doc/config.schema.json
   title: schemadoc build - config reference
   template: table
@@ -37,11 +39,12 @@ mod2doc:
 schema: cmd/schemadoc/doc/config.schema.json
 mod2schema:
   module: .
-  package: github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg
+  package: github.com/woozymasta/schemadoc/cmd/schemadoc/internal/buildcfg
   type: Config
+  root_id: https://github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg/config
   comments: plain
 mod2doc:
-  source_path: cmd/schemadoc/buildcfg/model.go
+  source_path: cmd/schemadoc/internal/buildcfg/model.go
   source_raw_path: https://raw.githubusercontent.com/woozymasta/schemadoc/HEAD/cmd/schemadoc/doc/config.schema.json
   title: schemadoc build - config reference
   template: html
@@ -52,6 +55,7 @@ mod2doc:
 schema: cmd/schemadoc/doc/config.schema.yaml
 mod2schema:
   module: .
-  package: github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg
+  package: github.com/woozymasta/schemadoc/cmd/schemadoc/internal/buildcfg
   type: Config
+  root_id: https://github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg/config
   comments: plain

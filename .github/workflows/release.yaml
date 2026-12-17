@@ -20,10 +20,10 @@ jobs:
       - uses: rvben/rumdl@v0
 
       - name: Run CI
-        run: make ci
+        run: make ci fuzz FUZZ_TIME=4s
 
       - name: Build release
-        run: make tool-cyclonedx release
+        run: make release
 
       - name: Extract changelog
         run: make release-notes > release.md

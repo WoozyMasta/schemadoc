@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,11 +13,13 @@ import (
 	"strings"
 
 	"github.com/woozymasta/schemadoc"
-	"github.com/woozymasta/schemadoc/cmd/schemadoc/buildcfg"
+	"github.com/woozymasta/schemadoc/cmd/schemadoc/internal/buildcfg"
+	"github.com/woozymasta/schemadoc/goschema"
 	"github.com/woozymasta/schemadoc/merge"
 	"github.com/woozymasta/schemadoc/modschema"
 )
 
+// defaultBuildConfigPath names the job file used when no path is supplied.
 const defaultBuildConfigPath = "schemadoc.build.yaml"
 
 // Execute runs build subcommand.
@@ -33,11 +36,13 @@ func (command *buildCommand) Execute(_ []string) error {
 		configPath,
 		command.ConfigIndex,
 		command.Check,
+		command.ExpandEnv,
 	); err != nil {
 		return err
 	}
 
 	command.runner.logf("build: ok")
+
 	return nil
 }
 
@@ -52,25 +57,33 @@ func resolveBuildConfigPath(path string) string {
 }
 
 // runConfig executes selected config documents from config file.
-func (runner *cliRunner) runConfig(configPath string, configIndex int, check bool) (err error) {
-	loadedConfigs, err := loadBuildConfig(configPath, configIndex)
+func (runner *cliRunner) runConfig(configPath string, configIndex int, check, expandEnv bool) error {
+	loadedConfigs, err := loadBuildConfig(configPath, configIndex, expandEnv)
 	if err != nil {
 		return err
 	}
 
-	generator := modschema.NewGenerator()
-	defer func() {
-		err = errors.Join(err, generator.Close())
-	}()
+	if len(loadedConfigs) > 1 {
+		if err := checkBuildPaths(loadedConfigs); err != nil {
+			return err
+		}
+	}
+
+	local := *runner
+	local.configPath = configPath
+	runner = &local
+
+	var generator modschema.Generator
 
 	for index, loadedConfig := range loadedConfigs {
 		loadedConfig.Check = check || loadedConfig.Check
 		docNumber := index + 1
+
 		if configIndex > 0 {
 			docNumber = configIndex
 		}
 
-		if err := runner.runLoadedConfig(docNumber, loadedConfig, generator); err != nil {
+		if err := runner.runLoadedConfig(docNumber, loadedConfig, &generator); err != nil {
 			return err
 		}
 	}
@@ -79,7 +92,11 @@ func (runner *cliRunner) runConfig(configPath string, configIndex int, check boo
 }
 
 // runLoadedConfig executes one pipeline document in deterministic stage order.
-func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Config, generator *modschema.Generator) error {
+func (runner *cliRunner) runLoadedConfig(
+	docNumber int,
+	loadedConfig buildcfg.Config,
+	generator *modschema.Generator,
+) error {
 	if err := validateBuildConfigStages(loadedConfig); err != nil {
 		return fmt.Errorf("config doc %d: %w", docNumber, err)
 	}
@@ -89,25 +106,59 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 		return fmt.Errorf("config doc %d: schema is required", docNumber)
 	}
 
+	job := &buildOutputs{
+		schema: schemaPath,
+		inputs: buildInputs(runner.configPath, &loadedConfig),
+	}
+	local := *runner
+	local.outputs = job
+	runner = &local
+
+	var (
+		mergeInput  []byte
+		baseOptions modschema.Source
+	)
+
 	if loadedConfig.Mod2Schema != nil {
 		stage := loadedConfig.Mod2Schema
 		moduleOptions := moduleOptionsFromBuild(stage)
+
+		if stage.Examples != "" {
+			examples, err := loadExamples(stage.Examples)
+			if err != nil {
+				return fmt.Errorf("config doc %d examples: %w", docNumber, err)
+			}
+
+			moduleOptions.Examples = examples
+		}
+
+		baseOptions = moduleOptions
+
 		if loadedConfig.Check {
 			if err := validateModuleReferenceForCheck(moduleOptions.Module); err != nil {
 				return fmt.Errorf("config doc %d stage mod2schema: %w", docNumber, err)
 			}
 		}
 
-		err := runner.runModuleToSchemaForBuild(
-			generator,
-			moduleOptions,
-			schemaPath,
-			loadedConfig.Check,
-			jsonOutputFromBuild(stage.JSON),
+		// A merged output contains only the final schema.
+		// Check the generated input in memory so the merge never sees the previous build's output.
+		content, err := generateBuildSchema(
+			generator, &moduleOptions, schemaPath, jsonOutputFromBuild(stage.JSON),
 		)
 		if err != nil {
 			return fmt.Errorf("config doc %d stage mod2schema: %w", docNumber, err)
 		}
+
+		if loadedConfig.Merge != nil {
+			mergeInput = content
+		} else {
+			err = runner.emitBuild(schemaPath, content, "schema", loadedConfig.Check)
+		}
+
+		if err != nil {
+			return fmt.Errorf("config doc %d stage mod2schema: %w", docNumber, err)
+		}
+
 		runner.logf(
 			"build: doc=%d stage=mod2schema output=%s status=ok",
 			docNumber,
@@ -117,28 +168,39 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 
 	if loadedConfig.Mod2Doc != nil {
 		stage := loadedConfig.Mod2Doc
-		request, err := docRenderRequestFromBuild(schemaPath, stage.Schema2DocStage)
+
+		request, err := docRenderRequestFromBuild(schemaPath, &stage.Schema2DocStage)
 		if err != nil {
 			return fmt.Errorf("config doc %d stage mod2doc output path: %w", docNumber, err)
 		}
 
-		moduleOptions := moduleOptionsFromBuild(loadedConfig.Mod2Schema)
+		if request.SourcePath == "" {
+			request.SourcePath = schemaPath
+		}
+
+		moduleOptions := baseOptions
 		moduleOptions.Comments = modschema.CommentMode(stage.Comments)
 
-		if err := runner.runModuleToDocForBuild(generator, moduleOptions, request, loadedConfig.Check); err != nil {
+		if err := runner.runModuleToDocForBuild(
+			generator, &moduleOptions, request, loadedConfig.Check,
+		); err != nil {
 			return fmt.Errorf("config doc %d stage mod2doc: %w", docNumber, err)
 		}
 
-		runner.logf("build: doc=%d stage=mod2doc output=%s status=ok", docNumber, request.OutputPath)
+		runner.logf(
+			"build: doc=%d stage=mod2doc output=%s status=ok",
+			docNumber, request.OutputPath,
+		)
 	}
 
 	if loadedConfig.Mod2JSON != nil {
 		stage := loadedConfig.Mod2JSON
 		output := resolveBuildExampleOutputPath(schemaPath, stage.Output, "json")
-		options := moduleOptionsFromBuild(loadedConfig.Mod2Schema)
+		options := baseOptions
+
 		if err := runner.runModuleToExampleForBuild(
 			generator,
-			options,
+			&options,
 			stage.Mode,
 			schemadoc.ExampleFormatJSON,
 			output,
@@ -153,9 +215,10 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 	if loadedConfig.Mod2YAML != nil {
 		stage := loadedConfig.Mod2YAML
 		output := resolveBuildExampleOutputPath(schemaPath, stage.Output, "yaml")
-		options := moduleOptionsFromBuild(loadedConfig.Mod2Schema)
+		options := baseOptions
 		options.Comments = modschema.CommentMode(stage.Comments)
 		yamlOptions := yamlOutputFromBuild(stage.YAML)
+
 		if yamlOptions.Comments == nil {
 			yamlOptions.Comments = &yamlCommentOptions{
 				Titles:       true,
@@ -164,18 +227,23 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 				Enums:        true,
 			}
 		}
+
 		if yamlOptions.Comments.Spacing == "" {
 			yamlOptions.Comments.Spacing = "full"
 		}
 
 		if err := runner.runModuleToExampleForBuild(
 			generator,
-			options,
+			&options,
 			stage.Mode,
 			schemadoc.ExampleFormatYAML,
 			output,
 			loadedConfig.Check,
-			exampleOutputOptions{YAML: yamlOptions}); err != nil {
+			exampleOutputOptions{
+				YAML:          yamlOptions,
+				SourceRawPath: stage.SourceRawPath,
+			},
+		); err != nil {
 			return fmt.Errorf("config doc %d stage mod2yaml: %w", docNumber, err)
 		}
 
@@ -187,9 +255,11 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 			schemaPath,
 			loadedConfig.Merge,
 			loadedConfig.Check,
+			mergeInput,
 		); err != nil {
 			return fmt.Errorf("config doc %d stage merge: %w", docNumber, err)
 		}
+
 		runner.logf(
 			"build: doc=%d stage=merge output=%s status=ok",
 			docNumber,
@@ -200,6 +270,7 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 	if loadedConfig.Schema2JSON != nil {
 		stage := loadedConfig.Schema2JSON
 		outputPath := resolveBuildExampleOutputPath(schemaPath, strings.TrimSpace(stage.Output), "json")
+
 		if err := runner.runSchemaToExampleForBuild(
 			firstNonEmpty(stage.Mode, "all"),
 			"json",
@@ -212,6 +283,7 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 		); err != nil {
 			return fmt.Errorf("config doc %d stage schema2json: %w", docNumber, err)
 		}
+
 		runner.logf(
 			"build: doc=%d stage=schema2json output=%s status=ok",
 			docNumber,
@@ -220,13 +292,15 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 	}
 
 	if loadedConfig.Schema2Doc != nil {
-		request, err := docRenderRequestFromBuild(schemaPath, *loadedConfig.Schema2Doc)
+		request, err := docRenderRequestFromBuild(schemaPath, loadedConfig.Schema2Doc)
 		if err != nil {
 			return fmt.Errorf("config doc %d stage schema2doc output path: %w", docNumber, err)
 		}
+
 		if err := runner.runSchemaToDocForBuild(schemaPath, request, loadedConfig.Check); err != nil {
 			return fmt.Errorf("config doc %d stage schema2doc: %w", docNumber, err)
 		}
+
 		runner.logf(
 			"build: doc=%d stage=schema2doc output=%s status=ok",
 			docNumber,
@@ -237,6 +311,7 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 	if loadedConfig.Schema2YAML != nil {
 		stage := loadedConfig.Schema2YAML
 		outputPath := resolveBuildExampleOutputPath(schemaPath, strings.TrimSpace(stage.Output), "yaml")
+
 		if err := runner.runSchemaToExampleForBuild(
 			firstNonEmpty(stage.Mode, "all"),
 			"yaml",
@@ -244,11 +319,13 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 			outputPath,
 			loadedConfig.Check,
 			exampleOutputOptions{
-				YAML: yamlOutputFromBuild(stage.YAML),
+				YAML:          yamlOutputFromBuild(stage.YAML),
+				SourceRawPath: stage.SourceRawPath,
 			},
 		); err != nil {
 			return fmt.Errorf("config doc %d stage schema2yaml: %w", docNumber, err)
 		}
+
 		runner.logf(
 			"build: doc=%d stage=schema2yaml output=%s status=ok",
 			docNumber,
@@ -256,15 +333,24 @@ func (runner *cliRunner) runLoadedConfig(docNumber int, loadedConfig buildcfg.Co
 		)
 	}
 
+	if !loadedConfig.Check {
+		return job.publish()
+	}
+
 	return nil
 }
 
-// runModuleToExampleForBuild reflects a transient schema and checks or writes an example.
+// runModuleToExampleForBuild generates a transient schema and checks or writes an example.
 func (runner *cliRunner) runModuleToExampleForBuild(
-	generator *modschema.Generator, options modschema.Options, mode string, format schemadoc.ExampleFormat,
-	output string, check bool, formatting exampleOutputOptions,
+	generator *modschema.Generator,
+	options *modschema.Source,
+	mode string,
+	format schemadoc.ExampleFormat,
+	output string,
+	check bool,
+	formatting exampleOutputOptions,
 ) error {
-	schema, _, err := generator.Generate(options)
+	schema, _, err := generator.Generate(context.Background(), *options)
 	if err != nil {
 		return fmt.Errorf("generate schema: %w", err)
 	}
@@ -273,11 +359,8 @@ func (runner *cliRunner) runModuleToExampleForBuild(
 	if err != nil {
 		return err
 	}
-	if check {
-		return checkFileContent(output, content, "example")
-	}
 
-	return writeBytes(runner.stdout, output, content, "example")
+	return runner.emitBuild(output, content, "example", check)
 }
 
 // resolveBuildExampleOutputPath returns explicit output or schema-derived default.
@@ -288,7 +371,13 @@ func resolveBuildExampleOutputPath(schemaPath, outputPath, extension string) str
 	}
 
 	basePath := buildSchemaBasePath(schemaPath)
-	return basePath + "." + strings.ToLower(strings.TrimSpace(extension))
+
+	ext := "." + strings.ToLower(strings.TrimSpace(extension))
+	if strings.EqualFold(basePath+ext, schemaPath) {
+		return basePath + ".example" + ext
+	}
+
+	return basePath + ext
 }
 
 // resolveBuildDocOutputPath returns explicit output or metadata-based default.
@@ -302,6 +391,7 @@ func resolveBuildDocOutputPath(schemaPath, outputPath, templateName, templatePat
 	if err != nil {
 		return "", err
 	}
+
 	if extension == "" {
 		if strings.TrimSpace(templatePath) != "" {
 			return "", errors.New("custom template must declare output.extension when output path is empty")
@@ -312,6 +402,7 @@ func resolveBuildDocOutputPath(schemaPath, outputPath, templateName, templatePat
 
 	basePath := buildSchemaBasePath(schemaPath)
 	suffix := ""
+
 	if strings.TrimSpace(templatePath) == "" {
 		name := strings.ToLower(strings.TrimSpace(templateName))
 		if name == "" {
@@ -321,6 +412,7 @@ func resolveBuildDocOutputPath(schemaPath, outputPath, templateName, templatePat
 		switch name {
 		case "table":
 			suffix = ".table"
+
 		case "list":
 			suffix = ".list"
 		}
@@ -331,8 +423,11 @@ func resolveBuildDocOutputPath(schemaPath, outputPath, templateName, templatePat
 
 // resolveTemplateOutputExtension reads metadata from a builtin or custom template.
 func resolveTemplateOutputExtension(templateName, templatePath string) (string, error) {
-	var source []byte
-	var err error
+	var (
+		source []byte
+		err    error
+	)
+
 	if strings.TrimSpace(templatePath) != "" {
 		source, err = os.ReadFile(templatePath)
 		if err != nil {
@@ -343,10 +438,12 @@ func resolveTemplateOutputExtension(templateName, templatePath string) (string, 
 		if name == "" {
 			name = "list"
 		}
+
 		text, builtinErr := schemadoc.BuiltinTemplate(name)
 		if builtinErr != nil {
 			return "", builtinErr
 		}
+
 		source = []byte(text)
 	}
 
@@ -357,6 +454,7 @@ func resolveTemplateOutputExtension(templateName, templatePath string) (string, 
 func buildSchemaBasePath(schemaPath string) string {
 	schemaPath = strings.TrimSpace(schemaPath)
 	extension := filepath.Ext(schemaPath)
+
 	if extension == "" {
 		return schemaPath
 	}
@@ -383,6 +481,7 @@ func (runner *cliRunner) RunSchemaMerge(
 	schemaPath string,
 	stage *buildcfg.MergeStage,
 	check bool,
+	input []byte,
 ) error {
 	if stage == nil {
 		return nil
@@ -403,12 +502,12 @@ func (runner *cliRunner) RunSchemaMerge(
 
 	for index, patch := range stage.Patches {
 		action := merge.Action{
-			Type:          firstNonEmpty(strings.TrimSpace(patch.Op.Node), merge.NodeOpReplace),
+			Type:          merge.NodeOp(patch.Op.Node),
 			SourcePath:    strings.TrimSpace(patch.File),
 			SourcePointer: strings.TrimSpace(patch.Source),
 			TargetPointer: strings.TrimSpace(patch.Target),
-			ObjectOp:      firstNonEmpty(strings.TrimSpace(patch.Op.Object), merge.ObjectOpMerge),
-			ArrayOp:       firstNonEmpty(strings.TrimSpace(patch.Op.Array), merge.ArrayOpReplace),
+			ObjectOp:      merge.ObjectOp(patch.Op.Object),
+			ArrayOp:       merge.ArrayOp(patch.Op.Array),
 		}
 		if strings.TrimSpace(action.SourcePath) == "" {
 			return fmt.Errorf("merge.patches[%d].file is required", index)
@@ -417,20 +516,18 @@ func (runner *cliRunner) RunSchemaMerge(
 		plan.Actions = append(plan.Actions, action)
 	}
 
-	importActions, err := buildImportActions(schemaPath, stage.Imports)
+	imports, err := buildImports(stage.Imports)
 	if err != nil {
 		return err
 	}
 
-	plan.Actions = append(plan.Actions, importActions...)
-	return runner.executeSchemaMergePlan(plan)
+	plan.Imports = imports
+
+	return runner.executeSchemaMergePlan(&plan, input)
 }
 
-// buildImportActions expands high-level defs imports into merge actions.
-func buildImportActions(
-	targetSchemaPath string,
-	imports []buildcfg.MergeImport,
-) ([]merge.Action, error) {
+// buildImports validates import sources before the merge reads its input.
+func buildImports(imports []buildcfg.MergeImport) ([]merge.DefsImport, error) {
 	if len(imports) == 0 {
 		return nil, nil
 	}
@@ -447,41 +544,31 @@ func buildImportActions(
 			SourceDefs: strings.TrimSpace(item.SourceDefs),
 			TargetDefs: strings.TrimSpace(item.TargetDefs),
 			Rename:     mergeRenameFromBuild(item.Rename),
-			Conflict:   strings.TrimSpace(item.Conflict),
+			Conflict:   merge.ImportConflict(item.Conflict),
 		})
 	}
 
-	actions, err := merge.PlanImportsFile(strings.TrimSpace(targetSchemaPath), mergeImports)
-	if err != nil {
-		return nil, fmt.Errorf("merge.imports: %w", err)
-	}
-
-	return actions, nil
+	return mergeImports, nil
 }
 
-// runModuleToSchemaForBuild runs mod2schema stage in write/check mode.
-func (runner *cliRunner) runModuleToSchemaForBuild(
+// generateBuildSchema formats the same intermediate bytes for writes and merge checks.
+func generateBuildSchema(
 	generator *modschema.Generator,
-	options modschema.Options,
+	options *modschema.Source,
 	outputPath string,
-	check bool,
 	jsonOptions jsonOutputOptions,
-) error {
-	content, _, err := generator.Generate(options)
+) ([]byte, error) {
+	content, _, err := generator.Generate(context.Background(), *options)
 	if err != nil {
-		return fmt.Errorf("generate schema: %w", err)
+		return nil, fmt.Errorf("generate schema: %w", err)
 	}
 
-	formattedSchema, err := formatSchemaOutput(content, outputPath, jsonOptions)
+	formatted, err := formatSchemaOutput(content, outputPath, jsonOptions)
 	if err != nil {
-		return fmt.Errorf("format schema: %w", err)
+		return nil, fmt.Errorf("format schema: %w", err)
 	}
 
-	if !check {
-		return writeBytes(runner.stdout, outputPath, formattedSchema, "schema")
-	}
-
-	return checkFileContent(outputPath, formattedSchema, "schema")
+	return formatted, nil
 }
 
 // runSchemaToExampleForBuild runs schema2json/yaml stage in write/check mode.
@@ -493,7 +580,7 @@ func (runner *cliRunner) runSchemaToExampleForBuild(
 	check bool,
 	options exampleOutputOptions,
 ) error {
-	schemaBytes, sourcePath, err := readSchemaInput(inputPath, runner.stdin)
+	schemaBytes, sourcePath, err := runner.readBuildSchema(inputPath)
 	if err != nil {
 		return fmt.Errorf("read schema input: %w", err)
 	}
@@ -508,34 +595,25 @@ func (runner *cliRunner) runSchemaToExampleForBuild(
 		return err
 	}
 
-	content, err := schemadoc.GenerateExampleWithOptions(
-		schemaBytes,
-		selectedMode,
-		selectedFormat,
-		toExampleOptions(options),
-	)
+	content, err := schemadoc.GenerateExample(schemaBytes, toExampleOptions(selectedMode, selectedFormat, options))
 	if err != nil {
 		return fmt.Errorf("generate %s %s example: %w", selectedMode, selectedFormat, err)
 	}
 
 	if selectedFormat == schemadoc.ExampleFormatYAML {
-		content = addYAMLSchemaComment(content, schemaBytes, sourcePath)
+		content = addYAMLSchemaComment(content, schemaBytes, sourcePath, options.SourceRawPath)
 	}
 
-	if !check {
-		return writeBytes(runner.stdout, outputPath, content, "example")
-	}
-
-	return checkFileContent(outputPath, content, "example")
+	return runner.emitBuild(outputPath, content, "example", check)
 }
 
 // runSchemaToDocForBuild runs schema2doc stage in write/check mode.
 func (runner *cliRunner) runSchemaToDocForBuild(
 	inputPath string,
-	request markdownRenderRequest,
+	request *markdownRenderRequest,
 	check bool,
 ) error {
-	schemaBytes, sourcePath, err := readSchemaInput(inputPath, runner.stdin)
+	schemaBytes, sourcePath, err := runner.readBuildSchema(inputPath)
 	if err != nil {
 		return fmt.Errorf("read schema input: %w", err)
 	}
@@ -543,14 +621,14 @@ func (runner *cliRunner) runSchemaToDocForBuild(
 	return runner.runSchemaToDocBytesForBuild(schemaBytes, sourcePath, request, check)
 }
 
-// runModuleToDocForBuild reflects a transient schema and renders it in write/check mode.
+// runModuleToDocForBuild generates a transient schema and renders it in write/check mode.
 func (runner *cliRunner) runModuleToDocForBuild(
 	generator *modschema.Generator,
-	options modschema.Options,
-	request markdownRenderRequest,
+	options *modschema.Source,
+	request *markdownRenderRequest,
 	check bool,
 ) error {
-	schemaBytes, sourcePath, err := generator.Generate(options)
+	schemaBytes, sourcePath, err := generator.Generate(context.Background(), *options)
 	if err != nil {
 		return fmt.Errorf("generate schema: %w", err)
 	}
@@ -562,7 +640,7 @@ func (runner *cliRunner) runModuleToDocForBuild(
 func (runner *cliRunner) runSchemaToDocBytesForBuild(
 	schemaBytes []byte,
 	sourcePath string,
-	request markdownRenderRequest,
+	request *markdownRenderRequest,
 	check bool,
 ) error {
 	rendered, err := runner.renderSchemaToDoc(
@@ -574,34 +652,30 @@ func (runner *cliRunner) runSchemaToDocBytesForBuild(
 		return err
 	}
 
-	if !check {
-		return writeString(
-			runner.stdout,
-			request.OutputPath,
-			rendered,
-			"markdown",
-		)
-	}
-
-	return checkFileContent(request.OutputPath, []byte(rendered), "markdown")
+	return runner.emitBuild(request.OutputPath, []byte(rendered), "markdown", check)
 }
 
-// moduleOptionsFromBuild converts inherited source and reflection settings.
-func moduleOptionsFromBuild(stage *buildcfg.Mod2SchemaStage) modschema.Options {
-	return modschema.NormalizeOptions(modschema.Options{
-		Module:            stage.Module,
-		Package:           stage.Package,
-		Type:              stage.Type,
-		KeyNamer:          stage.KeyNamer,
-		TypeNamer:         modschema.TypeNamerMode(stage.TypeNamer),
-		RootID:            stage.RootID,
-		Comments:          modschema.CommentMode(stage.Comments),
-		JSONSchemaVersion: stage.JSONSchemaVersion,
-	})
+// moduleOptionsFromBuild converts inherited source and source analysis settings.
+func moduleOptionsFromBuild(stage *buildcfg.Mod2SchemaStage) modschema.Source {
+	return modschema.Source{
+		Module:   stage.Module,
+		Package:  stage.Package,
+		Comments: modschema.CommentMode(stage.Comments),
+		Options: goschema.Options{
+			Type:      stage.Type,
+			KeyNamer:  stage.KeyNamer,
+			TypeNamer: goschema.TypeNamerMode(stage.TypeNamer),
+			RootID:    stage.RootID,
+			Tags:      goschema.TagMode(stage.Tags),
+		},
+	}
 }
 
 // docRenderRequestFromBuild shares render settings and path derivation for both doc stages.
-func docRenderRequestFromBuild(schemaPath string, stage buildcfg.Schema2DocStage) (markdownRenderRequest, error) {
+func docRenderRequestFromBuild(
+	schemaPath string,
+	stage *buildcfg.Schema2DocStage,
+) (*markdownRenderRequest, error) {
 	outputPath, err := resolveBuildDocOutputPath(
 		schemaPath,
 		strings.TrimSpace(stage.Output),
@@ -609,10 +683,10 @@ func docRenderRequestFromBuild(schemaPath string, stage buildcfg.Schema2DocStage
 		strings.TrimSpace(stage.TemplateFile),
 	)
 	if err != nil {
-		return markdownRenderRequest{}, err
+		return nil, err
 	}
 
-	return markdownRenderRequest{
+	return &markdownRenderRequest{
 		TemplateName:         strings.TrimSpace(stage.Template),
 		TemplatePath:         strings.TrimSpace(stage.TemplateFile),
 		Title:                strings.TrimSpace(stage.Title),
@@ -686,7 +760,27 @@ func mergeRenameFromBuild(options *buildcfg.MergeImportRename) merge.DefsImportR
 	}
 
 	return merge.DefsImportRename{
-		Mode:  strings.TrimSpace(options.Mode),
+		Mode:  merge.RenameMode(options.Mode),
 		Value: strings.TrimSpace(options.Value),
 	}
+}
+
+// loadExamples treats a sequence as one array example, never as alternative samples.
+func loadExamples(path string) (map[string][]any, error) {
+	input, err := merge.DecodeFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	fields, ok := input.(map[string]any)
+	if !ok {
+		return nil, errors.New("expected a mapping of Definition.property to example values")
+	}
+
+	out := make(map[string][]any, len(fields))
+	for name, item := range fields {
+		out[name] = []any{item}
+	}
+
+	return out, nil
 }

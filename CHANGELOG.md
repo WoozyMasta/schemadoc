@@ -14,6 +14,71 @@ and this project adheres to [Semantic Versioning][].
 ### Removed
 -->
 
+## Unreleased
+
+### Added
+
+* Generate schemas from `go/types`
+  with `modschema` or from runtime values with `reflectschema`.
+  Edit JSON and YAML schemas with `schema` and validate data with `constraints`.
+* `--tags` adds `separate` and `description` modes alongside `compact`.
+  Tag errors point to the Go field.
+* `schema2yaml` and `mod2yaml` accept `--source-raw-path` or `source_raw_path`
+  to set the schema URL for YAML editors.
+* Build files gain an editor schema and reusable example values.
+  `build` and `merge --config` support `--expand-env`.
+
+### Changed
+
+* **Breaking** - Go 1.26 or newer is required.
+* **Breaking** -
+  `ExampleError` replaces `MaterializationError`.
+  `Category` was removed. Use `Code` with the new `Example*` constants.
+  Code strings and `errors.Is` matches are unchanged.
+* **Breaking** -
+  Use `GenerateExample(schema, ExampleOptions{...})` for JSON and YAML.
+  Set `Options.Example` to embed an example in rendered docs.
+  `ExampleOptions.YAMLComments` now takes a pointer.
+* **Breaking** -
+  `modschema.Generate` takes a context and a `modschema.Source`.
+  Put shared generation settings in `goschema.Options`.
+  Defaults are applied automatically.
+  Reuse zero-value `modschema.Generator` and call `Reset` after source changes.
+  The generator no longer needs to be closed.
+* **Breaking** -
+  Merge operations, conflict policies and rename modes are typed.
+  `merge.SourceLoader` is a function. Pass nil for filesystem access.
+  Use `merge.DecodeFile` and `merge.PlanImports` instead of `PlanImportsFile`.
+* **Breaking** -
+  `modschema` now analyzes Go source statically.
+  It no longer creates a temporary Go module or runs a generated
+  `invopop/jsonschema` helper. This avoids executing package initializers
+  and custom model methods during schema generation.
+  Use trusted sources because Go can still download dependencies
+  and run build tools.
+* `modschema` supports `package main` and emits fixed-width integer bounds.
+* YAML schema inputs preserve numeric precision and treat dates as strings.
+  Use one document with JSON-compatible numbers, no aliases or merge keys.
+
+### Fixed
+
+* Keep local references intact
+  when renaming imported definitions or pruning unused ones.
+* `build --check` compares the final merged schema. Builds reject conflicting
+  output paths and prepare each job's outputs before replacing files.
+
+### Removed
+
+* **Breaking** - `templates` and `cmd/schemadoc/buildcfg` are now internal.
+  Use `schemadoc.BuiltinTemplate` and `schemadoc.BuiltinTemplateNames`
+  to access the bundled templates.
+* **Breaking** - Removed `SchemaModel`, `SchemaSourceURL` and the built-in
+  template read and parse error sentinels. Set `Options.SourceRawPath`
+  to override the inferred schema link.
+* Removed `--jsonschema-version` and the `jsonschema_version` config key.
+  `modschema` no longer exposes `Options.JSONSchemaVersion`,
+  `BuildProgramSource` or `ErrMainPackageUnsupported`.
+
 ## [0.13.0][] - 2026-10-28
 
 ### Added

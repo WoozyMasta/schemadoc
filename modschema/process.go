@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 WoozyMasta
-// Source: github.com/woozymasta/schemadoc
+// SPDX-FileCopyrightText: 2026 WoozyMasta
+// Source: https://github.com/woozymasta/schemadoc
 
 package modschema
 
@@ -37,7 +37,9 @@ func goCommandOutput(ctx context.Context, dir string, env []string, args ...stri
 	command := exec.CommandContext(ctx, "go", args...)
 	command.Dir = dir
 	command.Env = env
+
 	var stdout, stderr bytes.Buffer
+
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 
