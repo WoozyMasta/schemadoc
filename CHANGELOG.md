@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning][].
 ### Removed
 -->
 
-## Unreleased
+## [0.14.0][] - 2026-12-17
 
 ### Added
 
@@ -78,6 +78,8 @@ and this project adheres to [Semantic Versioning][].
 * Removed `--jsonschema-version` and the `jsonschema_version` config key.
   `modschema` no longer exposes `Options.JSONSchemaVersion`,
   `BuildProgramSource` or `ErrMainPackageUnsupported`.
+
+[0.14.0]: https://github.com/WoozyMasta/schemadoc/compare/v0.13.0...v0.14.0
 
 ## [0.13.0][] - 2026-10-28
 
